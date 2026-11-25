@@ -23,7 +23,7 @@ import {
 import type { HubModelFile } from '../../shared/types'
 import axios from 'axios'
 import { serviceStartSpawn } from '@fork/util/ServiceStart'
-import { AppLog, versionDirCache, versionLocalFetch } from '@fork/Fn'
+import { AppLog, versionBinVersion, versionDirCache, versionLocalFetch } from '@fork/Fn'
 import { StopProcessListFetch } from '@shared/StopProcessList'
 import type { PItem } from '@shared/Process'
 import { createApiKeyFile, formatUrlHost, waitForServerHealth } from '../config'
@@ -39,8 +39,8 @@ import type {
   ResolvedDependency
 } from '../../shared/settings'
 import { observeRuntime } from '../observation'
-import { probeRuntime, readRuntimeCapabilities, readRuntimeDevices } from '../capabilities'
-import { externalRuntime, registeredDirs, serverBinName } from '../external'
+import { readRuntimeCapabilities, readRuntimeDevices } from '../capabilities'
+import { externalRuntime, registeredDirs, runtimeVersionReg, serverBinName } from '../external'
 
 export interface LlamaCppDeps {
   getHost(): RuntimeHost | undefined
@@ -180,7 +180,16 @@ export class LlamaCppModule extends Base {
               item,
               {
                 readdir: (path) => this.deps.list(path),
-                probe: (bin) => probeRuntime(bin, ['--version'], 15_000)
+                version: async (bin) =>
+                  (
+                    await versionBinVersion(
+                      bin,
+                      `"${bin}" --version`,
+                      runtimeVersionReg,
+                      true,
+                      15_000
+                    )
+                  ).version
               },
               host
             )

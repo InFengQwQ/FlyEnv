@@ -1,6 +1,6 @@
-# llama.cpp plugin 0.2.12
+# llama.cpp plugin 0.2.13
 
-0.2.12 服务页“自定义版本路径”登记的目录现在会参与扫描：读取 `config.setup['llama-cpp'].dirs`，查找 `llama-server`/`llama-server.exe`（含 `bin/` 与一层子目录），版本取自 `--version` 输出，后端按二进制同目录的 `ggml-cuda`/`ggml-vulkan` 库判定，macOS 记为 Metal，探测失败回退目录名。这些运行时只出现在服务页版本列表，可启动并切换当前版本；不进入运行时管理表，插件也不会删除它们，与托管运行时按 bin 去重。`--version` 失败不阻止列出，启动前仍由原有帮助文本探测和完整预检把关。
+0.2.13 外部构建的版本探测改用宿主的 `versionBinVersion`（与其他模块同一套契约：合并 stdout/stderr 后用正则第 2 组取版本，按 realpath/mtime/size 缓存），插件不再自带 `--version` 解析；探测失败仍回退目录名，界面显示不变。0.2.12 在服务页“自定义版本路径”登记的目录现在会参与扫描：读取 `config.setup['llama-cpp'].dirs`，查找 `llama-server`/`llama-server.exe`（含 `bin/` 与一层子目录），版本取自 `--version` 输出，后端按二进制同目录的 `ggml-cuda`/`ggml-vulkan` 库判定，macOS 记为 Metal，探测失败回退目录名。这些运行时只出现在服务页版本列表，可启动并切换当前版本；不进入运行时管理表，插件也不会删除它们，与托管运行时按 bin 去重。`--version` 失败不阻止列出，启动前仍由原有帮助文本探测和完整预检把关。
 
 0.2.10 为 Windows 安装最后的目录重命名添加有界重试：仅对 EPERM/EACCES/EBUSY 最多重试 5 次、合计等待 2.5 秒，不重复下载、解压或版本探测。旧目录备份和恢复使用相同策略；恢复失败明确报告原错误、恢复错误与备份位置并保留备份，已有冲突目标不覆盖。目标目录不存在是正常安装条件，父目录提前创建；其他目录/I/O错误继续报告，不当作缺失。成功后的清理失败不会否定已完成的安装。真实临时目录及 Windows 错误注入已回归，用户 Windows 环境仍需复测。
 

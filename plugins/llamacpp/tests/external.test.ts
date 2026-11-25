@@ -4,32 +4,32 @@ import { join, resolve } from 'node:path'
 import {
   externalBackend,
   externalRuntime,
-  externalVersion,
   registeredDirs,
+  runtimeVersionReg,
   serverBinName
 } from '../fork/external'
 
-const deps = (files: string[], output = '', errors = false) => ({
+const deps = (files: string[], version: string | undefined = '', errors = false) => ({
   readdir: async () => {
     if (errors) throw Error('denied')
     return files
   },
-  probe: async () => {
+  version: async () => {
     if (errors) throw Error('failed')
-    return output
+    return version
   }
 })
 
-test('version probe reports the build the binary prints on stderr', () => {
-  assert.equal(
-    externalVersion(
-      'version: 0.8.0-dev (build 12040, commit e03f562a3)\r\nbuilt with MSVC',
-      resolve('llama-build')
-    ),
-    '0.8.0-dev'
-  )
-  assert.equal(externalVersion('version: 10549 (abc123)', resolve('llama')), '10549')
-  assert.equal(externalVersion('', resolve('build')), 'build')
+test('version regex reads the group the host probe expects', () => {
+  const sample = 'version: 1.2.3 (build 456, commit 0f1e2d3)\r\nbuilt with MSVC'
+  assert.equal(runtimeVersionReg.exec(sample)?.[2], '1.2.3')
+  assert.equal(runtimeVersionReg.exec('no version here'), null)
+})
+
+test('version comes from the host probe and falls back to the folder name', async () => {
+  const item = { bin: join(resolve('llama-build'), 'llama-server'), path: resolve('llama-build') }
+  assert.equal((await externalRuntime(item, deps([], '1.2.3'))).version, '1.2.3')
+  assert.equal((await externalRuntime(item, deps([], undefined))).version, 'llama-build')
 })
 
 test('backend follows the compiler output shipped next to the server', () => {
@@ -70,14 +70,13 @@ test('external runtimes are marked so managed-runtime actions stay off them', as
     bin: join(resolve('llama-build'), 'bin', 'llama-server.exe'),
     path: resolve('llama-build')
   }
-  const runtime = await externalRuntime(
-    item,
-    deps(['ggml-cuda.dll'], 'version: 0.8.0-dev (build 12040, commit e03f562a3)', false),
-    { platform: 'windows', arch: 'x64' }
-  )
+  const runtime = await externalRuntime(item, deps(['ggml-cuda.dll'], '1.2.3', false), {
+    platform: 'windows',
+    arch: 'x64'
+  })
   assert.equal(runtime.external, true)
   assert.equal(runtime.typeFlag, 'llama-cpp')
-  assert.equal(runtime.version, '0.8.0-dev')
+  assert.equal(runtime.version, '1.2.3')
   assert.equal(runtime.flag, 'cuda')
   assert.equal(runtime.bin, item.bin)
   assert.equal(runtime.path, item.path)

@@ -7,7 +7,7 @@ export type ExternalRuntime = SoftInstalled & { external: true }
 
 export interface ExternalRuntimeDeps {
   readdir(path: string): Promise<string[]>
-  probe(bin: string): Promise<string>
+  version(bin: string): Promise<string | undefined>
 }
 
 const currentHost = (): RuntimeHost => ({
@@ -18,6 +18,12 @@ const currentHost = (): RuntimeHost => ({
 
 export const serverBinName = (host?: RuntimeHost) =>
   (host ?? currentHost()).platform === 'windows' ? 'llama-server.exe' : 'llama-server'
+
+/**
+ * Unmanaged builds print `version: 1.2.3 (build 456, ...)`; versionBinVersion reads
+ * group 2, the same contract host modules use for their own version probes.
+ */
+export const runtimeVersionReg = /(version:\s*)([^\s(]+)/
 
 /** Custom version directories written by the host; anything malformed is ignored. */
 export const registeredDirs = (setup: unknown): string[] => {
@@ -54,22 +60,18 @@ export const externalBackend = (files: string[], host?: RuntimeHost): RuntimeBac
   return (host ?? currentHost()).platform === 'macos' ? 'metal' : 'cpu'
 }
 
-/** `llama-server --version` reports `version: 0.8.0-dev (build 12040, ...)` on stderr. */
-export const externalVersion = (output: string, path: string) =>
-  /version:\s*([^\s(]+)/.exec(output)?.[1] ?? (basename(path) || 'unknown')
-
 export const externalRuntime = async (
   item: { bin: string; path: string },
   deps: ExternalRuntimeDeps,
   host?: RuntimeHost
 ): Promise<ExternalRuntime> => {
-  const [files, output] = await Promise.all([
+  const [files, version] = await Promise.all([
     deps.readdir(dirname(item.bin)).catch(() => []),
-    deps.probe(item.bin).catch(() => '')
+    deps.version(item.bin).catch(() => undefined)
   ])
   return {
     typeFlag: 'llama-cpp' as SoftInstalled['typeFlag'],
-    version: externalVersion(output, item.path),
+    version: version || basename(item.path) || 'unknown',
     bin: item.bin,
     path: item.path,
     num: null,
