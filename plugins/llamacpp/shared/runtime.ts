@@ -15,6 +15,9 @@ export const runtimeBackend = (runtime?: Pick<SoftInstalled, 'note' | 'flag'>): 
   return isRuntimeBackend(runtime?.flag) ? runtime.flag : 'cpu'
 }
 
+/** Runtimes scanned from a host-registered directory; the plugin never installs or removes them. */
+export const isExternalRuntime = (runtime?: { external?: boolean }) => runtime?.external === true
+
 export const runtimeIdentityKey = (variant: RuntimeIdentity): string =>
   [variant.release, variant.platform, variant.arch, variant.backend, variant.cudaVersion]
     .filter(Boolean)

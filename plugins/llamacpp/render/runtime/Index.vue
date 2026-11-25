@@ -29,7 +29,7 @@
   import { BrewStore } from '@/store/brew'
   import { formatBytes } from '@/util/Index'
   import type { RuntimeVariant } from '../../shared/types'
-  import { runtimeDirectoryName } from '../../shared/runtime'
+  import { isExternalRuntime, runtimeDirectoryName } from '../../shared/runtime'
   import { LlamaCppManager } from '../controller'
   import { LlamaCppT } from '../lang'
   import { escapeNoticeText } from '../notice'
@@ -39,14 +39,19 @@
   const variants = ref<RuntimeVariant[]>([])
   const loading = ref(false)
   const module = BrewStore().module('llama-cpp')
+  // Custom version directories are listed on the service page. This table only manages
+  // runtimes installed into the plugin root, where removal is safe.
+  const installed = computed(() =>
+    module.installed.filter((runtime) => !isExternalRuntime(runtime))
+  )
   const items = computed<RuntimeRow[]>(() => {
     const seen = new Set<string>()
     const rows = variants.value.map((variant) => {
-      const installed = module.installed.find(
+      const found = installed.value.find(
         (runtime) =>
           runtime.path.replace(/\\/g, '/').split('/').pop() === runtimeDirectoryName(variant)
       )
-      if (installed) seen.add(installed.path)
+      if (found) seen.add(found.path)
       const operation = LlamaCppManager.getRuntimeOperation(variant)
       const busy = !!operation && ['starting', 'running'].includes(operation.status)
       const progress = operation?.progress
@@ -54,8 +59,8 @@
         name: `llama.cpp · ${variant.backend}${variant.cudaVersion ? ` ${variant.cudaVersion}` : ''} · ${formatBytes(variant.size)}`,
         url: variant.assetUrl,
         version: variant.release,
-        installed: !!installed,
-        installedPath: installed?.path,
+        installed: !!found,
+        installedPath: found?.path,
         variant,
         disabled: busy,
         downing: busy,
@@ -66,7 +71,7 @@
     })
     return [
       ...rows,
-      ...module.installed
+      ...installed.value
         .filter((runtime) => !seen.has(runtime.path))
         .map((runtime) => {
           const operation = LlamaCppManager.getRuntimeOperation(runtime.path)

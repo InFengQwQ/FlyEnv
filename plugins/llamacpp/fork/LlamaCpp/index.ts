@@ -23,7 +23,7 @@ import {
 import type { HubModelFile } from '../../shared/types'
 import axios from 'axios'
 import { serviceStartSpawn } from '@fork/util/ServiceStart'
-import { AppLog } from '@fork/Fn'
+import { AppLog, versionDirCache, versionLocalFetch } from '@fork/Fn'
 import { StopProcessListFetch } from '@shared/StopProcessList'
 import type { PItem } from '@shared/Process'
 import { createApiKeyFile, formatUrlHost, waitForServerHealth } from '../config'
@@ -39,7 +39,8 @@ import type {
   ResolvedDependency
 } from '../../shared/settings'
 import { observeRuntime } from '../observation'
-import { readRuntimeCapabilities, readRuntimeDevices } from '../capabilities'
+import { probeRuntime, readRuntimeCapabilities, readRuntimeDevices } from '../capabilities'
+import { externalRuntime, registeredDirs, serverBinName } from '../external'
 
 export interface LlamaCppDeps {
   getHost(): RuntimeHost | undefined
@@ -157,45 +158,73 @@ export class LlamaCppModule extends Base {
     })
   }
 
-  allInstalledVersions(_setup: unknown) {
+  allInstalledVersions(setup: unknown) {
     return new ForkPromise<SoftInstalled[]>(async (resolve, reject) => {
-      const { runtimeRoot } = this.deps.getPaths()
       try {
-        if (!this.deps.exists(runtimeRoot)) return resolve([])
-        const dirs = await this.deps.list(runtimeRoot)
-        const installed: SoftInstalled[] = []
-        for (const dir of dirs) {
-          const path = join(runtimeRoot, dir)
-          const manifest = join(path, 'flyenv-runtime.json')
-          if (!this.deps.exists(manifest)) continue
-          const variant = JSON.parse(await this.deps.read(manifest)) as RuntimeVariant & {
-            executable?: string
-          }
-          const binName = variant.platform === 'windows' ? 'llama-server.exe' : 'llama-server'
-          const bin = join(path, variant.executable ?? binName)
-          installed.push({
-            typeFlag: 'llama-cpp' as SoftInstalled['typeFlag'],
-            version: variant.release,
-            bin,
-            path,
-            num: null,
-            enable: true,
-            run: false,
-            running: false,
-            flag: variant.backend,
-            note: JSON.stringify({
-              platform: variant.platform,
-              arch: variant.arch,
-              backend: variant.backend,
-              cudaVersion: variant.cudaVersion
-            })
-          })
-        }
-        resolve(installed)
+        const managed = await this.managedRuntimes()
+        const host = this.deps.getHost()
+        // versionLocalFetch caches directory listings; clear it so a runtime added after
+        // an earlier scan becomes visible without restarting the fork process.
+        for (const key in versionDirCache) delete versionDirCache[key]
+        const found = await versionLocalFetch(registeredDirs(setup), serverBinName(host))
+        const seen = new Set(managed.map((item) => this.runtimePathKey(item.bin)))
+        const candidates = found.filter((item) => {
+          const key = this.runtimePathKey(item.bin)
+          if (seen.has(key)) return false
+          seen.add(key)
+          return true
+        })
+        const external = await Promise.all(
+          candidates.map((item) =>
+            externalRuntime(
+              item,
+              {
+                readdir: (path) => this.deps.list(path),
+                probe: (bin) => probeRuntime(bin, ['--version'], 15_000)
+              },
+              host
+            )
+          )
+        )
+        resolve([...managed, ...external])
       } catch (error) {
         reject(error)
       }
     })
+  }
+
+  private async managedRuntimes(): Promise<SoftInstalled[]> {
+    const { runtimeRoot } = this.deps.getPaths()
+    if (!this.deps.exists(runtimeRoot)) return []
+    const installed: SoftInstalled[] = []
+    for (const dir of await this.deps.list(runtimeRoot)) {
+      const path = join(runtimeRoot, dir)
+      const manifest = join(path, 'flyenv-runtime.json')
+      if (!this.deps.exists(manifest)) continue
+      const variant = JSON.parse(await this.deps.read(manifest)) as RuntimeVariant & {
+        executable?: string
+      }
+      const binName = variant.platform === 'windows' ? 'llama-server.exe' : 'llama-server'
+      const bin = join(path, variant.executable ?? binName)
+      installed.push({
+        typeFlag: 'llama-cpp' as SoftInstalled['typeFlag'],
+        version: variant.release,
+        bin,
+        path,
+        num: null,
+        enable: true,
+        run: false,
+        running: false,
+        flag: variant.backend,
+        note: JSON.stringify({
+          platform: variant.platform,
+          arch: variant.arch,
+          backend: variant.backend,
+          cudaVersion: variant.cudaVersion
+        })
+      })
+    }
+    return installed
   }
 
   installRuntimeVariant(variant: RuntimeVariant) {

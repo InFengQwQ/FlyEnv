@@ -28,7 +28,7 @@ test('fork snapshots stay tied to the running process and protect active depende
   ;(globalThis as any).Server = { BaseDir: baseDir }
   const sources = {
     '@fork/module/Base': `import {ForkPromise} from ${JSON.stringify(join(pluginRoot, '../../src/shared/ForkPromise.ts'))};export class Base {pidPath='';readPidFromFile(){return Promise.resolve(globalThis.__llamaFork.live?globalThis.__llamaFork.pid:'')} _stopServer(){return new ForkPromise((resolve,reject)=>{if(globalThis.__llamaFork.failStop)reject(Error('stop failed'));else {globalThis.__llamaFork.live=false;resolve(true)}})}}`,
-    '@fork/Fn': `export const AppLog=(level,message)=>({level,message})`,
+    '@fork/Fn': `export const AppLog=(level,message)=>({level,message});export const versionDirCache={};export const versionLocalFetch=async()=>[]`,
     '@fork/util/Zip': `export const unpack=()=>{throw Error('unexpected unpack')};export const zipUnpack=unpack`,
     '@fork/util/Axios': `export const getAxiosProxy=()=>false`,
     '@fork/util/ServiceStart': `export const serviceStartSpawn=async p=>{globalThis.__llamaFork.spawnArgs=p.execArgs;return {'APP-Service-Start-PID':globalThis.__llamaFork.pid}}`,
