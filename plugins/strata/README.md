@@ -17,9 +17,6 @@ Settings are stored in `<FlyEnv data>/server/strata/settings.json` and edited on
 **Server settings** tab. A missing file is not an error: the form shows the defaults, or the
 live launch snapshot when an instance is still running, and saving creates the file.
 
-The plugin does not scan installation directories, so the service header hides the custom
-version directory entry. Point the launcher at an existing binary on this tab instead.
-
 | Field | Meaning |
 | --- | --- |
 | Launcher | Absolute path to the executable that starts the server; `.cmd`, `.bat` and `.ps1` are rejected |

@@ -1,7 +1,6 @@
 import { computed, ComputedRef, ref } from 'vue'
 import { AppStore } from '@/store/app'
 import { BrewStore, SoftInstalled } from '@/store/brew'
-import { AppModules } from '@/core/AppModules'
 import { ServiceActionStore } from '@/components/ServiceManager/EXT/store'
 import { MessageError } from '@/util/Element'
 import { MysqlStore } from '@/components/Mysql/mysql'
@@ -18,9 +17,6 @@ import {
 export const Setup = (typeFlag: AllAppModule) => {
   const appStore = AppStore()
   const brewStore = BrewStore()
-  const supportsCustomDir = computed(
-    () => AppModules.find((item) => item.typeFlag === typeFlag)?.customVersionDir !== false
-  )
   const editingNoteKey = ref('')
   const editingNoteValue = ref('')
 
@@ -230,7 +226,6 @@ export const Setup = (typeFlag: AllAppModule) => {
     saveNote,
     serviceDo,
     showCustomDir,
-    supportsCustomDir,
     toPhpMyAdmin,
     currentVersion,
     resetData,

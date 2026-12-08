@@ -15,7 +15,6 @@ const module = {
   asideIndex: 73,
   isService: true,
   isTray: true,
-  customVersionDir: false,
   platform: ['Windows', 'Linux', 'macOS']
 } as unknown as AppModuleItem
 
