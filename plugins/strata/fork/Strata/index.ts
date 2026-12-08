@@ -1,52 +1,61 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
-import { dirname, join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import axios from 'axios'
 import { Base } from '@fork/module/Base'
 import { AppLog, waitTime } from '@fork/Fn'
 import { serviceStartSpawn } from '@fork/util/ServiceStart'
 import { ForkPromise } from '@shared/ForkPromise'
-import { ProcessOwnedPidsByPid } from '@shared/Process'
+import { ProcessOwnedPidsByPid, type PItem } from '@shared/Process'
 import { StopProcessListFetch } from '@shared/StopProcessList'
 import type { SoftInstalled } from '@shared/app'
 import {
+  absolutePathIssues,
   apiUrl,
-  buildArgs,
-  defaultSettings,
+  draftSettingsIssues,
+  effectiveCwd,
   healthUrl,
+  invocationPlan,
+  normalizeLaunchState,
   normalizeSettings,
   ownershipMarkers,
-  settingsIssues,
+  type LaunchState,
+  type ProbeResult,
+  type SaveSnapshot,
   type SettingsIssue,
-  type StrataSettings
+  type SettingsSnapshot,
+  type StrataSettings,
+  type ValidationSnapshot
 } from '../../shared/settings'
 import { t } from '../lang'
-
-interface LaunchState {
-  pid: string
-  markers: string[]
-}
-
-interface SettingsSnapshot {
-  settings: StrataSettings
-  path: string
-  exists: boolean
-}
-
-interface ProbeResult {
-  ok: boolean
-  endpoint: string
-  models: string[]
-  error?: string
-}
 
 const issueText = (issue: SettingsIssue): string => {
   const detail = issue.detail ? ` ${issue.detail}` : ''
   return `${t(issue.code)}${detail}`
 }
 
+let settingsWriteSeq = 0
+
+const isFile = (path: string): boolean => {
+  try {
+    return statSync(path).isFile()
+  } catch {
+    return false
+  }
+}
+
+const isDirectory = (path: string): boolean => {
+  try {
+    return statSync(path).isDirectory()
+  } catch {
+    return false
+  }
+}
+
 class Strata extends Base {
+  private serverStarting = false
+
   constructor() {
     super()
     this.type = 'strata'
@@ -81,24 +90,20 @@ class Strata extends Base {
   }
 
   private async readSettings(): Promise<StrataSettings> {
+    return normalizeSettings(await this.readRawSettings())
+  }
+
+  private async readRawSettings(): Promise<unknown> {
     try {
-      return normalizeSettings(JSON.parse(await readFile(this.settingsPath, 'utf8')))
+      return JSON.parse(await readFile(this.settingsPath, 'utf8'))
     } catch {
-      return defaultSettings()
+      return undefined
     }
   }
 
   private readLaunchState(): LaunchState | undefined {
     try {
-      const parsed = JSON.parse(readFileSync(this.launchStatePath, 'utf8')) as Partial<LaunchState>
-      const pid = `${parsed?.pid ?? ''}`.trim()
-      const markers = Array.isArray(parsed?.markers)
-        ? parsed.markers
-            .filter((marker): marker is string => typeof marker === 'string')
-            .map((marker) => marker.trim())
-            .filter(Boolean)
-        : []
-      return pid && markers.length ? { pid, markers } : undefined
+      return normalizeLaunchState(JSON.parse(readFileSync(this.launchStatePath, 'utf8')))
     } catch {
       return undefined
     }
@@ -111,18 +116,49 @@ class Strata extends Base {
     await rename(stage, this.launchStatePath)
   }
 
-  private validate(settings: StrataSettings): string[] {
-    const messages = settingsIssues(settings).map(issueText)
-    if (settings.command && !existsSync(settings.command)) {
+  /**
+   * The recorded instance, or the PID file left by a start that ended before
+   * readiness. The saved settings are the only ownership record in that case.
+   */
+  private async launchStateFor(settings: StrataSettings): Promise<LaunchState | undefined> {
+    const recorded = this.readLaunchState()
+    if (recorded) return recorded
+    const pid = await this.readPidFromFile(this.pidFile)
+    const markers = ownershipMarkers(settings)
+    return pid && markers.length ? { pid, markers } : undefined
+  }
+
+  /** A recorded instance is live while its PID row is owned or its command is unreadable. */
+  private async isRunning(state: LaunchState): Promise<boolean> {
+    const list = await StopProcessListFetch()
+    const root = list.find((item) => item.PID === state.pid)
+    return (
+      !!root &&
+      (!`${root.COMMAND ?? ''}`.trim() ||
+        ProcessOwnedPidsByPid(state.pid, list, state.markers).length > 0)
+    )
+  }
+
+  /** Draft issues first, then paths and the filesystem checks a start would hit. */
+  private issuesFor(raw: unknown): string[] {
+    const settings = normalizeSettings(raw)
+    const messages = [...draftSettingsIssues(raw), ...absolutePathIssues(settings, isAbsolute)].map(
+      issueText
+    )
+    const used = (placeholder: string) => settings.args.some((arg) => arg.includes(placeholder))
+    // A relative path already failed above; probing it here would resolve it against
+    // the fork's own directory and report a second, misleading error.
+    if (isAbsolute(settings.command) && !isFile(settings.command)) {
       messages.push(`${t('commandNotFound')} ${settings.command}`)
     }
-    if (settings.cwd && !existsSync(settings.cwd)) {
+    if (isAbsolute(settings.cwd) && !isDirectory(settings.cwd)) {
       messages.push(`${t('cwdNotFound')} ${settings.cwd}`)
     }
-    if (settings.config && !existsSync(settings.config)) {
+    // A file the launcher never receives cannot affect the start.
+    if (isAbsolute(settings.config) && used('{config}') && !isFile(settings.config)) {
       messages.push(`${t('configNotFound')} ${settings.config}`)
     }
-    if (settings.model && !existsSync(settings.model)) {
+    if (isAbsolute(settings.model) && used('{model}') && !isFile(settings.model)) {
       messages.push(`${t('modelNotFound')} ${settings.model}`)
     }
     return messages
@@ -212,49 +248,76 @@ class Strata extends Base {
   getSettings() {
     return new ForkPromise<SettingsSnapshot>(async (resolve) => {
       const exists = existsSync(this.settingsPath)
-      resolve({ settings: await this.readSettings(), path: this.settingsPath, exists })
+      let active: StrataSettings | undefined
+      // A saved settings file may already describe the next launch; the snapshot is
+      // the only record of what the live instance actually uses. Legacy records have
+      // no settings, so fall back to the saved file once the tree is known to be live.
+      const settings = await this.readSettings()
+      const state = await this.launchStateFor(settings)
+      if (state && (await this.isRunning(state))) {
+        active = state.settings ?? settings
+      }
+      resolve({ settings, active, path: this.settingsPath, exists })
     })
   }
 
   saveSettings(input: unknown) {
-    return new ForkPromise<SettingsSnapshot>(async (resolve, reject) => {
+    return new ForkPromise<SaveSnapshot>(async (resolve, reject) => {
       try {
+        // Incomplete settings stay savable; the response reports what a start would
+        // still reject instead of failing the write.
         const settings = normalizeSettings(input)
         await mkdir(this.dataDir, { recursive: true })
-        const stage = `${this.settingsPath}.tmp`
+        const stage = `${this.settingsPath}.${process.pid}.${++settingsWriteSeq}.tmp`
         await writeFile(stage, JSON.stringify(settings, null, 2) + '\n')
         await rename(stage, this.settingsPath)
-        resolve({ settings, path: this.settingsPath, exists: true })
+        resolve({
+          settings,
+          // Report against the submitted draft: normalization clamps invalid
+          // numbers into defaults, which would hide what the editor sent.
+          issues: this.issuesFor(input),
+          path: this.settingsPath,
+          exists: true
+        })
       } catch (error) {
         reject(error)
       }
     })
   }
 
-  validateSettings() {
-    return new ForkPromise<{ ok: boolean; issues: string[]; settings: StrataSettings }>(
-      async (resolve, reject) => {
-        try {
-          const settings = await this.readSettings()
-          const issues = this.validate(settings)
-          resolve({ ok: issues.length === 0, issues, settings })
-        } catch (error) {
-          reject(error)
-        }
+  /**
+   * Validates an editor draft when one is passed, otherwise the saved settings.
+   * The saved file is read before normalization so a hand-edited out-of-range port
+   * or path is reported instead of being silently replaced by its default.
+   */
+  validateSettings(input?: unknown) {
+    return new ForkPromise<ValidationSnapshot>(async (resolve, reject) => {
+      try {
+        const exists = existsSync(this.settingsPath)
+        const raw = input === undefined ? await this.readRawSettings() : input
+        const issues = this.issuesFor(raw)
+        resolve({
+          ok: issues.length === 0,
+          issues,
+          settings: normalizeSettings(raw),
+          path: this.settingsPath,
+          exists
+        })
+      } catch (error) {
+        reject(error)
       }
-    )
+    })
   }
 
   probe(input?: unknown) {
     return new ForkPromise<ProbeResult>(async (resolve) => {
-      const settings = input ? normalizeSettings(input) : await this.readSettings()
+      const settings = input === undefined ? await this.readSettings() : normalizeSettings(input)
       try {
         const models = await this.fetchModels(settings)
-        resolve({ ok: true, endpoint: apiUrl(settings), models })
+        resolve({ ok: true, models })
       } catch (error) {
         resolve({
           ok: false,
-          endpoint: apiUrl(settings),
           models: [],
           error: error instanceof Error ? error.message : `${error}`
         })
@@ -266,36 +329,30 @@ class Strata extends Base {
     return new ForkPromise<SoftInstalled[]>(async (resolve, reject) => {
       try {
         const settings = await this.readSettings()
-        if (!settings.command || !existsSync(settings.command)) {
+        // launch.json is the only proof of which PID and command line belong to
+        // this instance, so a reused PID is never reported as this service.
+        // An unreadable settings.json reads as defaults instead of failing the list.
+        const state = await this.launchStateFor(settings)
+        const run = state ? await this.isRunning(state) : false
+        // While the instance runs, the snapshot describes it; settings.json may
+        // already hold the configuration of the next launch.
+        const shown = run && state?.settings ? state.settings : settings
+        // No launcher means no instance to show.
+        if (!shown.command) {
           resolve([])
           return
-        }
-        // launch.json is written once ready; the PID file exists as soon as spawn returns,
-        // so it also recovers a server whose readiness record never landed.
-        const state = this.readLaunchState()
-        const pid = state?.pid ?? (await this.readPidFromFile(this.pidFile))
-        const markers = [
-          ...new Set([settings.command, ...(state?.markers ?? ownershipMarkers(settings))])
-        ].filter(Boolean)
-        let run = false
-        if (pid && this.isAlive(pid)) {
-          const list = await StopProcessListFetch()
-          const root = list.find((item) => item.PID === pid)
-          run =
-            ProcessOwnedPidsByPid(pid, list, markers).length > 0 ||
-            (!!root && !root.COMMAND?.trim() && this.isAlive(pid))
         }
         resolve([
           {
             typeFlag: this.type as SoftInstalled['typeFlag'],
-            version: settings.label,
-            bin: settings.command,
-            path: settings.cwd || dirname(settings.command),
+            version: shown.label,
+            bin: shown.command,
+            path: effectiveCwd(shown),
             num: null,
             enable: true,
             run,
             running: false,
-            pid: run ? pid : undefined
+            pid: run ? state?.pid : undefined
           }
         ])
       } catch (error) {
@@ -322,103 +379,126 @@ class Strata extends Base {
 
   protected ownedProcessMarkers(version: SoftInstalled): string[] {
     const specific = this.readLaunchState()?.markers ?? []
-    return [
-      ...new Set([version?.bin, ...specific].filter((value): value is string => !!value?.trim()))
-    ]
+    // The working directory is too broad for substring ownership matching on Unix;
+    // the launcher path and argv markers already identify the tree.
+    return [...new Set([version?.bin, ...specific])].filter(
+      (value): value is string => !!value?.trim()
+    )
+  }
+
+  /** Windows discovery takes markers as an argument instead of ownedProcessMarkers. */
+  protected windowsServiceTargets(
+    version: SoftInstalled,
+    extraMarkers: string[] = [],
+    rootPredicate?: (process: PItem) => boolean
+  ) {
+    const markers = this.readLaunchState()?.markers ?? []
+    return super.windowsServiceTargets(version, [...markers, ...extraMarkers], rootPredicate)
   }
 
   _startServer(version: SoftInstalled) {
     return new ForkPromise(async (resolve, reject, on) => {
+      if (this.serverStarting) {
+        reject(new Error(t('startInProgress')))
+        return
+      }
+      this.serverStarting = true
       this.pidPath = this.pidFile
       try {
-        const settings = await this.readSettings()
-        const issues = this.validate(settings)
+        // Read and validate right before spawn: Base stops the previous tree first,
+        // and the settings page can save while that request is queued. Validation
+        // sees the file as written, not the values normalization already repaired.
+        const raw = await this.readRawSettings()
+        const settings = normalizeSettings(raw)
+        const issues = this.issuesFor(raw)
         if (issues.length) throw new Error(issues.join('\n'))
-        // The working directory defaults to the launcher's directory; {cwd} and the
-        // recorded ownership markers must describe where the process actually runs.
-        if (!settings.cwd) settings.cwd = dirname(settings.command)
         if (await this.portInUse(settings.port)) {
           throw new Error(`${t('portInUse')} ${settings.port}`)
         }
-        const args = buildArgs(settings)
+        const plan = invocationPlan(settings)
         await mkdir(this.logDir, { recursive: true })
         await writeFile(this.stdoutPath, '')
         await writeFile(this.stderrPath, '')
         on({
-          'APP-On-Log': AppLog('info', `${this.type}: starting ${settings.command}`)
+          'APP-On-Log': AppLog('info', `${this.type}: starting ${plan.command}`)
         })
         const started = await serviceStartSpawn({
           version,
           pidPath: this.pidFile,
           baseDir: this.logDir,
-          bin: settings.command,
-          execArgs: args,
-          execEnv: settings.env,
-          cwd: settings.cwd,
+          bin: plan.command,
+          execArgs: plan.args,
+          execEnv: plan.env,
+          cwd: plan.cwd || undefined,
           outFile: this.stdoutPath,
           errFile: this.stderrPath,
           sensitive: true,
           on
         })
         const pid = started['APP-Service-Start-PID']
-        const endpoint = apiUrl(settings)
         try {
           await this.waitForReady(settings, pid, this.stderrPath, this.stdoutPath)
+          // The snapshot records the spawned settings and ownership only after
+          // readiness, so a start that is still being cleaned up never looks like
+          // a stoppable instance.
           await this.writeLaunchState({
             pid,
+            settings,
             markers: ownershipMarkers(settings)
           })
         } catch (error) {
           const message = error instanceof Error ? error.message : `${error}`
           let cleanup = ''
           try {
-            await this._stopServer(version).on(on)
+            const stopped = await this._stopServer(version).on(on)
+            if (this.isAlive(pid) && !stopped?.['APP-Service-Stop-PID']?.length) {
+              cleanup = `${pid}`
+            }
           } catch (cleanupError) {
             cleanup = cleanupError instanceof Error ? cleanupError.message : `${cleanupError}`
           }
           throw new Error(cleanup ? `${message}\n${t('cleanupFailed')} ${cleanup}` : message)
         }
+        const endpoint = apiUrl(settings)
         on({
-          'APP-On-Log': AppLog('info', `${this.type}: ready at ${endpoint}`)
+          'APP-On-Log': AppLog('info', `${this.type}: ready at ${healthUrl(settings)}`)
         })
         resolve({ ...started, endpoint })
       } catch (error) {
         const message = error instanceof Error ? error.message : `${error}`
         on({ 'APP-On-Log': AppLog('error', `${this.type}: ${message}`) })
         reject(error)
+      } finally {
+        this.serverStarting = false
       }
     })
   }
 
-  _stopServer(version: SoftInstalled, ...args: unknown[]) {
+  _stopServer(version: SoftInstalled, ...args: unknown[]): ForkPromise<any> {
     this.pidPath = this.pidFile
-    const stopping = super._stopServer(version, ...args)
+    // Stop what the snapshot describes, not what settings.json holds now: a save
+    // after the start may already name another launcher or working directory.
+    const state = this.readLaunchState()
+    const target = state?.settings
+      ? { ...version, bin: state.settings.command, path: effectiveCwd(state.settings) }
+      : version
+    const stopping = super._stopServer(target, ...args)
     return new ForkPromise(async (resolve, reject, on) => {
       try {
-        const state = this.readLaunchState()
         const result = await stopping.on((data) => {
           if ('APP-Service-Stop-Success' in data) return
           on(data)
         })
-        const stopped = Array.isArray(result?.['APP-Service-Stop-PID'])
-          ? result['APP-Service-Stop-PID']
-          : []
-        if (!stopped.length && state?.pid && this.isAlive(state.pid)) {
-          let owned = false
-          try {
-            const list = await StopProcessListFetch()
-            owned =
-              ProcessOwnedPidsByPid(state.pid, list, this.ownedProcessMarkers(version)).length > 0
-          } catch {
-            // Cannot verify; keep the ownership record instead of claiming a stop.
-            owned = true
-          }
-          if (owned) throw new Error(`${t('stopIncomplete')} ${state.pid}`)
+        // Base keeps the PID file when it confirmed nothing; only a stop that killed
+        // something may drop the snapshot, so a live-but-unreadable root stays visible.
+        if (result?.['APP-Service-Stop-PID']?.length) {
+          // A failed removal must not turn a completed stop into an error.
+          await rm(this.launchStatePath, { force: true }).catch(() => {})
         }
-        await rm(this.launchStatePath, { force: true }).catch(() => {})
         on({ 'APP-Service-Stop-Success': true })
         resolve(result)
       } catch (error) {
+        // The stop failed; keep launch.json for the next attempt.
         reject(error)
       }
     })

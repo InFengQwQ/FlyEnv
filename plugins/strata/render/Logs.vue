@@ -1,11 +1,17 @@
 <template>
   <div class="module-config">
     <el-card>
-      <el-radio-group v-model="logName" class="mb-3">
-        <el-radio-button :value="OUT_LOG">{{ t('stdout') }}</el-radio-button>
-        <el-radio-button :value="ERR_LOG">{{ t('stderr') }}</el-radio-button>
-      </el-radio-group>
-      <LogVM :key="logRevision" ref="log" :log-file="filepath" />
+      <template #header>
+        <el-radio-group v-model="logFile">
+          <el-radio-button
+            v-for="file in files"
+            :key="file.path"
+            :label="fileLabel(file.name)"
+            :value="file.path"
+          />
+        </el-radio-group>
+      </template>
+      <LogVM ref="log" :key="runState" :log-file="logFile" class="h-full overflow-hidden" />
       <template #footer>
         <ToolVM :log="log" />
       </template>
@@ -14,27 +20,50 @@
 </template>
 
 <script lang="ts" setup>
-  import { computed, ref, watch } from 'vue'
+  import { computed, onUnmounted, ref, watch } from 'vue'
   import LogVM from '@/components/Log/index.vue'
   import ToolVM from '@/components/Log/tool.vue'
   import { BrewStore } from '@/store/brew'
-  import { join } from '@/util/path-browserify'
+  import { forkTerminalRequest } from '@/util/ForkTerminalRequest'
   import { typeFlag } from './Module'
   import { t } from './lang'
 
-  const OUT_LOG = 'strata-out.log'
-  const ERR_LOG = 'strata-error.log'
+  interface LogFile {
+    name: string
+    path: string
+    exists: boolean
+  }
 
   const log = ref()
-  const logName = ref(OUT_LOG)
-  const logRevision = ref(0)
-  const filepath = computed(() => join(window.Server.BaseDir!, 'strata', 'logs', logName.value))
+  const files = ref<LogFile[]>([])
+  const logFile = ref('')
   const strataModule = BrewStore().module(typeFlag)
+  const runState = computed(() => strataModule.installed.map((item) => !!item.run).join(','))
+  let generation = 0
 
-  watch(
-    () => strataModule.installed.some((version) => version.running),
-    (busy) => {
-      if (!busy) logRevision.value++
-    }
-  )
+  const fileLabel = (name: string) => (name === 'stdout' || name === 'stderr' ? t(name) : name)
+
+  const loadFiles = async () => {
+    const current = ++generation
+    const res = await forkTerminalRequest(
+      `app-fork:${typeFlag}`,
+      ['listLogFiles'],
+      t('requestTimeout'),
+      30_000
+    ).catch(() => undefined)
+    if (current !== generation || res?.code !== 0) return
+    const selected = logFile.value
+    files.value = res.data as LogFile[]
+    logFile.value =
+      files.value.find((file) => file.path === selected)?.path ??
+      files.value.find((file) => file.name === 'stderr' && file.exists)?.path ??
+      files.value.find((file) => file.exists)?.path ??
+      files.value[0]?.path ??
+      ''
+  }
+
+  watch(runState, loadFiles, { immediate: true })
+  onUnmounted(() => {
+    generation++
+  })
 </script>

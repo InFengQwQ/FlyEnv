@@ -6,25 +6,25 @@ ships no runtime and no model; point it at an existing launcher.
 It manages:
 
 - the launcher executable (`command`)
-- one argument per line (`args`), with `{port}`, `{model}` and `{cwd}` substituted before launch
+- one argument per line (`args`), with `{port}`, `{model}`, `{cwd}` and `{config}` substituted before launch
 - the working directory (`cwd`) and extra environment variables (`env`)
 - the HTTP port and the health path used to decide readiness
-- the process tree and the stdout/stderr logs
+- the process tree, a launch snapshot, and the stdout/stderr logs
 
 ## Settings
 
 Settings are stored in `<FlyEnv data>/server/strata/settings.json` and edited on the
-**Server settings** tab. A missing file is not an error: the form shows the defaults and the
-service list stays empty until a saved launcher exists.
+**Server settings** tab. A missing file is not an error: the form shows the defaults, or the
+live launch snapshot when an instance is still running, and saving creates the file.
 
 | Field | Meaning |
 | --- | --- |
-| Launcher | Executable that starts the server |
-| Arguments | One argument per line; `{port}`, `{model}` and `{cwd}` are substituted |
-| Working directory | Directory the launcher runs in; empty means the launcher's directory |
+| Launcher | Absolute path to the executable that starts the server; `.cmd`, `.bat` and `.ps1` are rejected |
+| Arguments | One argument per line; `{port}`, `{model}`, `{cwd}` and `{config}` are substituted |
+| Working directory | Absolute directory the launcher runs in; empty means the launcher's directory |
 | Port | HTTP port, 1-65535; readiness is probed on `127.0.0.1:<port>` |
-| Model file | Optional path, available as `{model}`; required if an argument uses it |
-| Config file | Optional launcher config; also an ownership marker when stopping |
+| Model file | Optional absolute path, available as `{model}`; required if an argument uses it |
+| Config file | Optional absolute launcher config, available as `{config}` |
 | Environment variables | One `KEY=VALUE` per line; `#` lines are ignored |
 | Health path | Default `/v1/models`, must start with `/`; any 2xx response means ready |
 | Ready timeout | Default 300 seconds, allowed range 5-300 |
@@ -55,20 +55,25 @@ strata
 {port}
 ```
 
-The health path stays at `/v1/models`. The config path appears both as an argument and in
-the Config file field: the launcher reads it, and the plugin uses it to recognise the
-running process.
+The health path stays at `/v1/models`. Reference the config through `{config}` so the
+command line and the Config file field cannot drift apart.
 
 ## Lifecycle
 
 - **Start** validates the settings and checks that the launcher, working directory, config
   and model paths exist, then checks that the port is free. It truncates the logs, spawns
-  the launcher, records the PID, and polls the health path until it answers 2xx or the ready
-  timeout expires. A process that exits during startup is reported with the tail of its
-  stderr or stdout, and a failed start is stopped and cleaned up.
-- **Stop** goes through FlyEnv's shared service stop: the PID file and the ownership markers
-  (config, model and path arguments) locate the process tree, which is terminated before
-  the PID file and `launch.json` are removed.
+  the launcher, and polls the health path until it answers 2xx or the ready timeout expires.
+  After readiness it writes `launch.json` with the exact command, arguments, cwd, port and
+  ownership markers that were used. A process that exits during startup is reported with
+  the tail of its stderr or stdout, and a failed start is stopped and cleaned up.
+- **Stop** uses the launch snapshot, not the current settings file: the recorded command,
+  working directory, PID and markers locate the process tree. The stop result from the host
+  is trusted as-is; `launch.json` is dropped once the host confirmed a kill, and a stop that
+  matched nothing keeps it, together with the PID file, for a retry.
+- **Status** also comes from the snapshot, so saving a different command or port while the
+  service runs does not make the service page pretend the new configuration is active. When
+  a start never reached readiness, the PID file left behind still identifies the tree. The
+  Settings tab shows when a restart is required.
 - **Logs** are `<FlyEnv data>/server/strata/logs/strata-out.log` and `strata-error.log`, and
   both are truncated on every start. Any log the launcher writes itself is not managed by
   the plugin.
