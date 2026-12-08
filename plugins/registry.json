@@ -402,6 +402,40 @@
         "sha256": "3f45f4a22ac7b687fc90db070b3df2a7abf32a46b8604bd97d61e938b4d97107"
       },
       "official": true
+    },
+    {
+      "apiVersion": 1,
+      "id": "strata",
+      "name": "Strata",
+      "version": "0.1.4",
+      "description": {
+        "en": "Run a Strata-family local inference server (PolyStrata, Strata q4-lite, or a compatible launcher) with your own binary, arguments, port and logs.",
+        "zh": "运行 Strata 系列本地推理服务（PolyStrata、Strata q4-lite 或兼容启动器），自行指定程序、参数、端口与日志。"
+      },
+      "author": "InFengQwQ",
+      "module": {
+        "typeFlag": "strata",
+        "moduleType": "ai",
+        "label": "Strata",
+        "asideIndex": 73,
+        "isService": true,
+        "isTray": true,
+        "platform": [
+          "Windows",
+          "Linux",
+          "macOS"
+        ]
+      },
+      "platforms": [
+        "Windows",
+        "Linux",
+        "macOS"
+      ],
+      "artifact": {
+        "url": "https://raw.githubusercontent.com/InFengQwQ/FlyEnv/plugin-source/strata-0.1.4.flyenv-plugin",
+        "sha256": "f5d002ab14a21f96137b67fe48da84404ad81662271e366099a891af76886c25"
+      },
+      "official": true
     }
   ]
 }
