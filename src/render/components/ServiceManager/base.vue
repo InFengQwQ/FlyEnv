@@ -4,7 +4,7 @@
       <div class="card-header">
         <div class="left">
           <span> {{ title }} </span>
-          <el-popover :show-after="600" placement="top" width="auto">
+          <el-popover v-if="supportsCustomDir" :show-after="600" placement="top" width="auto">
             <template #default>
               <span>{{ I18nT('base.customVersionDir') }}</span>
             </template>
@@ -222,6 +222,7 @@
     isInAppEnv,
     openDir,
     showCustomDir,
+    supportsCustomDir,
     resetData,
     fetchData,
     fetching

@@ -64,6 +64,11 @@ export type FlyEnvPluginManifest = {
     asideIndex?: number
     isService?: boolean
     isTray?: boolean
+    /**
+     * Set false when the module does not scan `setup.<typeFlag>.dirs`, so the
+     * service header hides the custom version directory entry.
+     */
+    customVersionDir?: boolean
     platform?: Array<'macOS' | 'Windows' | 'Linux'>
   }
   entry: {
@@ -145,6 +150,11 @@ export function validatePluginManifest(value: unknown): FlyEnvPluginManifest {
       manifest.module.platform.some((platform) => !FLYENV_PLUGIN_PLATFORMS.includes(platform))
     ) {
       throw new Error('Plugin module.platform is invalid')
+    }
+  }
+  if (manifest.module.customVersionDir !== undefined) {
+    if (typeof manifest.module.customVersionDir !== 'boolean') {
+      throw new Error('Plugin module.customVersionDir must be a boolean')
     }
   }
   if (manifest.architecture) {

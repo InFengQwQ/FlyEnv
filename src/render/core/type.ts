@@ -177,6 +177,12 @@ export type AppModuleItem = {
   isOnlyRunOne?: boolean
 
   /**
+   * False hides the custom version directory entry in the service header.
+   * Defaults to true.
+   */
+  customVersionDir?: boolean
+
+  /**
    * Present only for dynamically loaded FlyEnv plugins.
    */
   plugin?: {
