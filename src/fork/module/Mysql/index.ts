@@ -1,3 +1,4 @@
+import { configureAccountSession } from './AccountSession'
 import { macPortsInstallBase } from './MacPortsResources'
 import { join, basename, dirname, isAbsolute, resolve as resolvePath } from 'path'
 import { execFile } from 'node:child_process'
@@ -41,7 +42,7 @@ import { createConnection } from 'mysql2/promise'
 import type { Connection } from 'mysql2/promise'
 import { parse as iniParse } from 'ini'
 import { compareVersions } from '@shared/compare-versions'
-import { format } from 'date-fns'
+import { dumpDatabases } from './DatabaseDump'
 import EnvSync from '@shared/EnvSync'
 
 const execFileAsync = promisify(execFile)
@@ -1227,7 +1228,8 @@ sql-mode=NO_ENGINE_SUBSTITUTION`
           host: '127.0.0.1',
           user: 'root',
           password: version?.rootPassword ?? 'root',
-          port
+          port,
+          charset: 'utf8mb4_general_ci'
         })
       } catch (e) {
         console.log('rootPasswordChange Connection err 0: ', e)
@@ -1238,7 +1240,8 @@ sql-mode=NO_ENGINE_SUBSTITUTION`
           connection = await createConnection({
             host: 'localhost',
             user: 'root',
-            port
+            port,
+            charset: 'utf8mb4_general_ci'
           })
         } catch (e) {
           console.log('rootPasswordChange Connection err 1: ', e)
@@ -1282,24 +1285,24 @@ sql-mode=NO_ENGINE_SUBSTITUTION`
       SELECT DISTINCT User, Host
       FROM mysql.user
       WHERE
-        Select_priv = 'Y' and
-        Insert_priv = 'Y' and
-        Update_priv = 'Y' and
-        Delete_priv = 'Y' and
-        Create_priv = 'Y' and
-        Drop_priv = 'Y' and
-        References_priv = 'Y' and
-        Index_priv = 'Y' and
-        Alter_priv = 'Y' and
-        Create_tmp_table_priv = 'Y' and
-        Lock_tables_priv = 'Y' and
-        Create_view_priv = 'Y' and
-        Show_view_priv = 'Y' and
-        Create_routine_priv = 'Y' and
-        Alter_routine_priv = 'Y' and
-        Execute_priv = 'Y' and
-        Event_priv = 'Y' and
-        Trigger_priv = 'Y'
+        Select_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Insert_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Update_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Delete_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Create_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Drop_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        References_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Index_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Alter_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Create_tmp_table_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Lock_tables_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Create_view_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Show_view_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Create_routine_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Alter_routine_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Execute_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Event_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci and
+        Trigger_priv = _utf8mb4'Y' COLLATE utf8mb4_general_ci
     `)
 
         const [allUsers]: any = await connection.query(`
@@ -1349,7 +1352,8 @@ sql-mode=NO_ENGINE_SUBSTITUTION`
           host: '127.0.0.1',
           user: 'root',
           password: version?.rootPassword ?? 'root',
-          port
+          port,
+          charset: 'utf8mb4_general_ci'
         })
       } catch (e) {
         console.log('rootPasswordChange Connection err 0: ', e)
@@ -1360,7 +1364,8 @@ sql-mode=NO_ENGINE_SUBSTITUTION`
           connection = await createConnection({
             host: 'localhost',
             user: 'root',
-            port
+            port,
+            charset: 'utf8mb4_general_ci'
           })
         } catch (e) {
           console.log('rootPasswordChange Connection err 1: ', e)
@@ -1371,10 +1376,21 @@ sql-mode=NO_ENGINE_SUBSTITUTION`
       let userExists = false
 
       try {
+        await configureAccountSession(connection)
         await connection.query('FLUSH PRIVILEGES')
+        const charset = String(data.charset || 'utf8mb4').trim()
+        const collation = String(data.collation || '').trim()
+        if (!/^[a-zA-Z0-9_]+$/.test(charset)) {
+          throw new Error(`Invalid charset: ${charset}`)
+        }
+        if (collation && !/^[a-zA-Z0-9_]+$/.test(collation)) {
+          throw new Error(`Invalid collation: ${collation}`)
+        }
+        const collateSql = collation ? ` COLLATE ${collation}` : ''
         // 1. 创建数据库
         await connection.query(
-          `CREATE DATABASE IF NOT EXISTS \`${data.database}\` CHARACTER SET ${data.charset}`
+          `CREATE DATABASE IF NOT EXISTS ?? CHARACTER SET ${charset}${collateSql}`,
+          [data.database]
         )
 
         const [plugin]: any = await connection.query(
@@ -1388,7 +1404,8 @@ sql-mode=NO_ENGINE_SUBSTITUTION`
         if (!users || users.length === 0) {
           if (plugin && plugin.length > 0) {
             await connection.query(
-              `CREATE USER IF NOT EXISTS '${data.user}'@'localhost' IDENTIFIED WITH caching_sha2_password BY '${data.password}'`
+              `CREATE USER IF NOT EXISTS ?@'localhost' IDENTIFIED WITH caching_sha2_password BY ?`,
+              [data.user, data.password]
             )
           } else {
             // MySQL 5.7.5及以下版本
@@ -1401,29 +1418,34 @@ sql-mode=NO_ENGINE_SUBSTITUTION`
           if (compareVersions(version.version!, '8.0.0') === 1) {
             if (plugin && plugin.length > 0) {
               await connection.query(
-                `ALTER USER '${data.user}'@'localhost' IDENTIFIED WITH caching_sha2_password BY '${data.password}';`
+                `ALTER USER ?@'localhost' IDENTIFIED WITH caching_sha2_password BY ?`,
+                [data.user, data.password]
               )
             } else {
-              await connection.query(
-                `ALTER USER '${data.user}'@'localhost' IDENTIFIED BY '${data.password}';`
-              )
+              await connection.query(`ALTER USER ?@'localhost' IDENTIFIED BY ?`, [
+                data.user,
+                data.password
+              ])
             }
           } else if (compareVersions(version.version!, '5.7.5') === 1) {
-            await connection.query(
-              `ALTER USER '${data.user}'@'localhost' IDENTIFIED BY '${data.password}';`
-            )
+            await connection.query(`ALTER USER ?@'localhost' IDENTIFIED BY ?`, [
+              data.user,
+              data.password
+            ])
           } else {
-            await connection.query(
-              `UPDATE mysql.user SET Password=PASSWORD('${data.password}') WHERE User='${data.user}';`
-            )
+            await connection.query(`UPDATE mysql.user SET Password=PASSWORD(?) WHERE User=?`, [
+              data.password,
+              data.user
+            ])
           }
           userExists = true
         }
 
         // 3. 授予用户对数据库的所有权限
-        await connection.query(
-          `GRANT ALL PRIVILEGES ON \`${data.database}\`.* TO '${data.user}'@'localhost'`
-        )
+        await connection.query(`GRANT ALL PRIVILEGES ON ??.* TO ?@'localhost'`, [
+          data.database,
+          data.user
+        ])
 
         // 4. 刷新权限
         await connection.query('FLUSH PRIVILEGES')
@@ -1466,26 +1488,17 @@ sql-mode=NO_ENGINE_SUBSTITUTION`
       const config = iniParse(content)
       const port = getMysqlPort(config)
       const password = version?.rootPassword ?? 'root'
-      const error: any = []
-
-      const time = format(new Date(), 'yyyy-MM-dd-HH-mm-ss')
-      for (const database of databases) {
-        const file = join(saveDir, `${database}-backup-${time}.sql`)
-        let cammand = ``
-        if (compareVersions(version.version!, '8.0.0') === 1) {
-          cammand = `"${bin}" -uroot -p${password} --port=${port} --host="127.0.0.1" --single-transaction --column-statistics=0 --no-tablespaces ${database} > "${file}"`
-        } else {
-          cammand = `"${bin}" -uroot -p${password} --port=${port} --host="127.0.0.1" --single-transaction --no-tablespaces ${database} > "${file}"`
-        }
-        try {
-          await execPromise(cammand)
-        } catch {
-          // exec 异常可能包含带口令的 mysqldump 命令，错误返回只带数据库名和稳定提示。
-          error.push(I18nT('mysql.backupFail', { database, error: 'mysqldump failed' }))
-        }
-      }
-
-      resolve(error)
+      const args = [
+        `--defaults-file=${m}`,
+        '-uroot',
+        `--port=${port}`,
+        '--host=127.0.0.1',
+        '--default-character-set=utf8mb4',
+        '--single-transaction',
+        ...(compareVersions(version.version!, '8.0.0') === 1 ? ['--column-statistics=0'] : []),
+        '--no-tablespaces'
+      ]
+      resolve(await dumpDatabases(bin, args, password, databases, saveDir))
     })
   }
 }

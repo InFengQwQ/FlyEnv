@@ -20,5 +20,6 @@
   "initDBDataDirSuccess": "Инициализация папки данных успешна, путь к папке с данными: {dir}",
   "initDBDataDirFail": "Инициализация папки данных не удалась, причина: {error}",
   "newProjectFail": "Не удалось создать новый проект",
-  "processListFail": "Не удалось получить список процессов. Пожалуйста, установите FlyEnv Helper"
+  "processListFail": "Не удалось получить список процессов. Пожалуйста, установите FlyEnv Helper",
+  "postgresPortExcludedHint": "Чтобы посмотреть диапазоны TCP-портов, зарезервированные Windows, выполните команду {command}."
 }

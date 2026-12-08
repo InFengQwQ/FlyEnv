@@ -75,6 +75,7 @@ import {
   waitForPgAdminHealth,
   waitForPostgresqlProcess
 } from './pgAdmin'
+import { diagnosePostgresStartup, postgresLogSize, readPostgresLogAppend } from './startupDiagnosis'
 
 type PgAdminOpenResult = {
   url: string
@@ -824,6 +825,8 @@ class Manager extends Base {
         if (isWindows()) {
           const execArgs = `-D "${dbPath}" -l "${logFile}" start`
           const appPidFile = this.appPidFile()
+          // 启动前记录日志位置，失败时只读本次新增内容，避免整份日志进内存
+          const logStartOffset = await postgresLogSize(logFile)
 
           try {
             await serviceStartExecCMD({
@@ -853,7 +856,24 @@ class Manager extends Base {
             })
           } catch (e: any) {
             console.log('-k start err: ', e)
-            reject(e)
+            const logText = await readPostgresLogAppend(logFile, logStartOffset)
+            const diagnosis = diagnosePostgresStartup(logText)
+            const original = e instanceof Error ? e.message : String(e)
+            const detail =
+              diagnosis?.detail ?? `${original}\n${I18nT('fork.startFail')}: ${logFile}`
+            const message = diagnosis?.hintCommand
+              ? `${detail}\n${I18nT('appLog.postgresPortExcludedHint', { command: diagnosis.hintCommand })}`
+              : detail
+            on({
+              'APP-On-Log': AppLog(
+                'error',
+                I18nT('appLog.startServiceFail', {
+                  service: `${this.type}-${version.version}`,
+                  error: message
+                })
+              )
+            })
+            reject(new Error(message))
             return
           }
         } else {
@@ -893,6 +913,8 @@ class Manager extends Base {
               'APP-Service-Start-PID': pid
             })
           } catch (e: any) {
+            // serviceStartSpawn 的结果已经包含本次启动的 stderr 与退出信息，
+            // 不再用 pg.log 覆盖，避免丢掉真正的启动错误。
             console.log('-k start err: ', e)
             reject(e)
             return

@@ -11,6 +11,14 @@ import { loadIsolated } from './helpers/load-isolated'
 
 const root = join(import.meta.dirname, '..')
 const componentsDir = join(root, 'src', 'render', 'components')
+
+const certsPage = readFileSync(join(componentsDir, 'MkCert/Certs.vue'), 'utf8')
+const mkcertStore = readFileSync(join(componentsDir, 'MkCert/MkCertStore.ts'), 'utf8')
+assert.doesNotMatch(certsPage, /IPC\.send|new XTerm/)
+assert.match(certsPage, /MkCertStore\.generateCerts\(\[host\]/)
+assert.match(certsPage, /MkCertStore\.generateCerts\(sslHosts\.value/)
+assert.match(mkcertStore, /await terminal\.send\(commands\)/)
+
 const agentsSource = readFileSync(join(root, 'AGENTS.md'), 'utf-8')
 const packageJson = JSON.parse(readFileSync(join(root, 'package.json'), 'utf-8'))
 const englishCommon = JSON.parse(
@@ -623,6 +631,21 @@ assert.match(ntpSettingsController, /forkTerminalRequest\(/)
 assert.match(ntpSettingsController, /if \(this\.initializing\) return this\.initializing/)
 assert.match(ntpSettingsController, /this\.reading \?\?=/)
 
+for (const [moduleId, pages] of [
+  ['frpc', ['Config.vue', 'ConfigList.vue', 'Proxies.vue']],
+  ['frps', ['Config.vue', 'Index.vue']]
+] as const) {
+  const render = join(root, 'plugins', moduleId, 'render')
+  const controller = readFileSync(join(render, 'controller.ts'), 'utf8')
+  assert.match(controller, /reactiveBind\(new Frp[cs]Controller\(\)\)/)
+  assert.doesNotMatch(controller, /defineStore\(|config\.setup/)
+  for (const name of pages) {
+    const page = readFileSync(join(render, name), 'utf8')
+    assert.match(page, /from '\.\/controller'/)
+    assert.doesNotMatch(page, /forkTerminalRequest|IPC\.send|\.restart\(|\.openExternal\(/)
+  }
+}
+
 const mcpServicePage = readFileSync(join(componentsDir, 'MCP/Service.vue'), 'utf8')
 assert.doesNotMatch(mcpServicePage, /from\s+['"]@\/util\/IPC['"]|IPC\.send/)
 assert.match(mcpServicePage, /MCPSetup\.saveConfig\(\{ allowedOrigins \}\)/)
@@ -770,6 +793,12 @@ assert.match(
   /reactiveBind\(\s*new MemoryMaintenanceController/
 )
 
+const frpcConfigPage = readFileSync(join(root, 'plugins/frpc/render/Config.vue'), 'utf8')
+assert.match(frpcConfigPage, /import Conf from '@\/components\/Conf\/index\.vue'/)
+assert.match(frpcConfigPage, /:file="file"/)
+assert.match(frpcConfigPage, /frpcController\.loadConfigs\(\)/)
+assert.doesNotMatch(frpcConfigPage, /<el-input|IPC\.send|fs\.writeFile|\.restart\(/)
+
 // Include the LanguageProjects entry-page guards and its existing PID lifecycle contract.
 const phpAside = readFileSync(join(componentsDir, 'PHP/aside.vue'), 'utf8')
 const languageProjectAside = readFileSync(join(componentsDir, 'LanguageProjects/ASide.vue'), 'utf8')
@@ -835,6 +864,11 @@ const homebrewController = readFileSync(
   'utf8'
 )
 assert.doesNotMatch(homebrewPage, /IPC\.send|new XTerm|Message(?:Error|Success|Warning)/)
+const cleanupButton = readFileSync(
+  join(componentsDir, 'VersionManager/brew/CleanupOldVersions.vue'),
+  'utf8'
+)
+assert.doesNotMatch(cleanupButton, /IPC\.send|new XTerm|homebrewUpgrade\.package/)
 assert.doesNotMatch(homebrewSetup + homebrewItem, /brew-cmd\.sh/)
 assert.doesNotMatch(homebrewItem, /new XTerm|IPC\.send/)
 assert.match(homebrewController, /reactiveBind\(\s*new HomebrewUpgradeController/)

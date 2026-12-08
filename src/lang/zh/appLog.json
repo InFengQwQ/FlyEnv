@@ -20,5 +20,6 @@
   "initDBDataDirSuccess": "初始化数据文件夹成功, 数据文件夹路径: {dir}",
   "initDBDataDirFail": "初始化数据文件夹失败, 原因: {error}",
   "newProjectFail": "创建新项目失败",
-  "processListFail": "进程列表获取失败, 请先安装帮助程序"
+  "processListFail": "进程列表获取失败, 请先安装帮助程序",
+  "postgresPortExcludedHint": "可运行 {command} 查看 Windows 保留的 TCP 端口范围。"
 }

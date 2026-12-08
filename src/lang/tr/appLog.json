@@ -20,5 +20,6 @@
   "initDBDataDirSuccess": "Veri klasörü başarıyla başlatıldı, klasör yolu: {dir}",
   "initDBDataDirFail": "Veri klasörü başlatılamadı, neden: {error}",
   "newProjectFail": "Yeni proje oluşturulamadı",
-  "processListFail": "İşlem listesi alınamadı. Lütfen FlyEnv Helper'ı yükleyin"
+  "processListFail": "İşlem listesi alınamadı. Lütfen FlyEnv Helper'ı yükleyin",
+  "postgresPortExcludedHint": "Windows tarafından ayrılan TCP bağlantı noktası aralıklarını görmek için {command} komutunu çalıştırın."
 }

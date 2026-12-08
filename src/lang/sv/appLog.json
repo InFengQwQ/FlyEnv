@@ -20,5 +20,6 @@
   "initDBDataDirSuccess": "Initiering av datafolder lyckades, datafolderns sökväg: {dir}",
   "initDBDataDirFail": "Initiering av datafolder misslyckades, anledning: {error}",
   "newProjectFail": "Kunde inte skapa nytt projekt",
-  "processListFail": "Hämtningen av processlistan misslyckades. Installera FlyEnv Helper"
+  "processListFail": "Hämtningen av processlistan misslyckades. Installera FlyEnv Helper",
+  "postgresPortExcludedHint": "Kör {command} för att visa de TCP-portintervall som Windows har reserverat."
 }

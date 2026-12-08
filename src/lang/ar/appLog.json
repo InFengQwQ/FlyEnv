@@ -20,5 +20,6 @@
   "initDBDataDirSuccess": "تم تهيئة مجلد البيانات بنجاح، مسار المجلد: {dir}",
   "initDBDataDirFail": "فشل تهيئة مجلد البيانات، السبب: {error}",
   "newProjectFail": "فشل إنشاء مشروع جديد",
-  "processListFail": "فشل جلب قائمة العمليات. الرجاء تثبيت مساعد FlyEnv"
+  "processListFail": "فشل جلب قائمة العمليات. الرجاء تثبيت مساعد FlyEnv",
+  "postgresPortExcludedHint": "لعرض نطاقات منافذ TCP المحجوزة في Windows، شغّل {command}."
 }

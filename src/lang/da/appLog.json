@@ -20,5 +20,6 @@
   "initDBDataDirSuccess": "Initialisering af datamappe lykkedes, datamappe sti: {dir}",
   "initDBDataDirFail": "Initialisering af datamappe mislykkedes, årsag: {error}",
   "newProjectFail": "Kunne ikke oprette nyt projekt",
-  "processListFail": "Procesliste hentning mislykkedes. Installer venligst FlyEnv Helper"
+  "processListFail": "Procesliste hentning mislykkedes. Installer venligst FlyEnv Helper",
+  "postgresPortExcludedHint": "Kør {command} for at se de TCP-portområder, som Windows har reserveret."
 }

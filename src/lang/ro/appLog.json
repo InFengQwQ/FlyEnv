@@ -20,5 +20,6 @@
   "initDBDataDirSuccess": "Inițializarea dosarului de date a reușit, calea dosarului de date: {dir}",
   "initDBDataDirFail": "Inițializarea dosarului de date a eșuat, motiv: {error}",
   "newProjectFail": "Crearea unui proiect nou a eșuat",
-  "processListFail": "Preluarea listei de procese nu a reușit. Vă rugăm să instalați FlyEnv Helper"
+  "processListFail": "Preluarea listei de procese nu a reușit. Vă rugăm să instalați FlyEnv Helper",
+  "postgresPortExcludedHint": "Pentru a vedea intervalele de porturi TCP rezervate de Windows, executați {command}."
 }

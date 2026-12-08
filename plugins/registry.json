@@ -64,7 +64,7 @@
       ],
       "artifact": {
         "url": "",
-        "sha256": "6d7b013ec7bd09909db1754b18acb7d5442be5ffbac0f054ef709ffffa3ac625"
+        "sha256": "6ff699f1a02fdc82f071252b6970162ea3bab864cd3d2e883570eb5045ccba15"
       },
       "official": true
     },
@@ -98,7 +98,7 @@
       ],
       "artifact": {
         "url": "",
-        "sha256": "b143b2a9a209411ebb06ab7ac75ab2bc9e45ff8e89641e2eebc1e6199f0a003d"
+        "sha256": "918c1f29e69bc6a2ef0aabfe82b294796c989ad87d77c916ae70bbf2d74248c3"
       },
       "official": true
     },
@@ -132,7 +132,7 @@
       ],
       "artifact": {
         "url": "",
-        "sha256": "beede0c4f86b6e2632c46f361e2fa89ca2a5c261cc24a04076797d90355d49bb"
+        "sha256": "55530ebe6967a2b15fab50d15d7cfb3fa7afde76f461212c345d6eee370dbc45"
       },
       "official": true
     },
@@ -164,7 +164,7 @@
       ],
       "artifact": {
         "url": "",
-        "sha256": "5d18d41fad566de13e674a03220e984fa079456dba4bdf59a288f3dbcde60e6e"
+        "sha256": "5f5408eb8c1842dcca0d3cfcb056aff4dffcee83b4c71de77ef14b333bc924f0"
       },
       "official": true
     },
@@ -196,7 +196,7 @@
       ],
       "artifact": {
         "url": "",
-        "sha256": "5c0ba202dcf6d84727f1afa8d274b8b0b40eff5900f9a793e3c30b6ea9706659"
+        "sha256": "e2261948ee9c276d5ace6a03bf38424bdd64f0c0cac901b966910583d70a6dd8"
       },
       "official": true
     },
@@ -230,7 +230,7 @@
       ],
       "artifact": {
         "url": "",
-        "sha256": "1b2ebfee18f467f8c2e412b6d3a5fe9cc13ac4f7201fd53fa1c586f6407ba275"
+        "sha256": "3b2073b7229c3551753d151f621d87412d5cd3f2ceb1db2fb3c8901308419ae2"
       },
       "official": true
     },
@@ -264,7 +264,7 @@
       ],
       "artifact": {
         "url": "",
-        "sha256": "c5393c2a6e1600e1888852e10f60ccbfb3352a0ed25b927a3ad7490cd0f65926"
+        "sha256": "99edd1083d0e70e6147ac8c430d4f88952722c50b5d4a178596fd2cba751042e"
       },
       "official": true
     },
@@ -298,7 +298,7 @@
       ],
       "artifact": {
         "url": "",
-        "sha256": "489f67c8cc2472f4bb4dcfbfebe299519ed32fce77026cd97f9e72c3ee3dbb50"
+        "sha256": "1777db9a6a6ad9bfed4561d12cf524ccc3c8bd02901918e91ddc92de7d91f4c3"
       },
       "official": true
     },
@@ -332,7 +332,7 @@
       ],
       "artifact": {
         "url": "",
-        "sha256": "29233bd91e4c9e83f33b2e3a73871483d9190e5048a201c0326349bed6d21d16"
+        "sha256": "1ba3910a33741a2ca00e40a4202edf56e86eb2e471ccba229e458074ccb0622a"
       },
       "official": true
     },
@@ -365,7 +365,7 @@
       ],
       "artifact": {
         "url": "",
-        "sha256": "1b33ea01564426e03961c21c758a69db02a41516ceafe553d6cd0632a280ccf2"
+        "sha256": "e4084fa7bcf704253f8be4a5618b82ee6069235e0c35d52e9db388e5167aa832"
       },
       "official": true
     },
@@ -399,7 +399,75 @@
       ],
       "artifact": {
         "url": "",
-        "sha256": "3f45f4a22ac7b687fc90db070b3df2a7abf32a46b8604bd97d61e938b4d97107"
+        "sha256": "7fd5232d9e2b6fe7cc7f951012fe9ab7bc60ba264151a96ae6c04777bfb84e1b"
+      },
+      "official": true
+    },
+    {
+      "apiVersion": 1,
+      "id": "frpc",
+      "name": "frp Client",
+      "version": "0.4.9",
+      "description": {
+        "en": "frp client (frpc). Connects local services to an frps server for NAT traversal.",
+        "zh": "frp 客户端（frpc）。把本地服务映射到 frps 服务端，实现内网穿透。"
+      },
+      "author": "flyenv-community",
+      "module": {
+        "typeFlag": "frpc",
+        "moduleType": "networkTunnel",
+        "label": "frp Client",
+        "asideIndex": 77,
+        "isService": true,
+        "isTray": true,
+        "platform": [
+          "Windows",
+          "macOS",
+          "Linux"
+        ]
+      },
+      "platforms": [
+        "Windows",
+        "macOS",
+        "Linux"
+      ],
+      "artifact": {
+        "url": "",
+        "sha256": "ae0bc0cb3d8864bea935fcb594ccbe52c695e6d17a2f1d1ebbbcd8e335613de0"
+      },
+      "official": true
+    },
+    {
+      "apiVersion": 1,
+      "id": "frps",
+      "name": "frp Server",
+      "version": "0.3.1",
+      "description": {
+        "en": "frp server (frps). Fast reverse proxy server for exposing local services.",
+        "zh": "frp 服务端（frps）。内网穿透的服务端，配合 frpc 客户端使用。"
+      },
+      "author": "flyenv-community",
+      "module": {
+        "typeFlag": "frps",
+        "moduleType": "networkTunnel",
+        "label": "frp Server",
+        "asideIndex": 76,
+        "isService": true,
+        "isTray": true,
+        "platform": [
+          "Windows",
+          "macOS",
+          "Linux"
+        ]
+      },
+      "platforms": [
+        "Windows",
+        "macOS",
+        "Linux"
+      ],
+      "artifact": {
+        "url": "",
+        "sha256": "8c5a5f6f8d07632e6bdafb037250b4e42ee04ce857eb9d04f1e6bf2ad8205dd3"
       },
       "official": true
     },
