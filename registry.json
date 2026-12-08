@@ -33,6 +33,40 @@
         "url": "https://raw.githubusercontent.com/InFengQwQ/FlyEnv/plugin-source/llama-cpp-fork-0.2.13.flyenv-plugin",
         "sha256": "efbaeed13282f3fef459d4d2397ca3ff3ce96d2e984ef02a7cc3b265e0afc50e"
       }
+    },
+    {
+      "apiVersion": 1,
+      "id": "strata",
+      "name": "Strata",
+      "version": "0.1.0",
+      "description": {
+        "en": "Run a Strata-family local inference server (PolyStrata, Strata q4-lite, or a compatible launcher) with your own binary, arguments, port and logs.",
+        "zh": "运行 Strata 系列本地推理服务（PolyStrata、Strata q4-lite 或兼容启动器），自行指定程序、参数、端口与日志。"
+      },
+      "author": "InFengQwQ",
+      "module": {
+        "typeFlag": "strata",
+        "moduleType": "ai",
+        "label": "Strata",
+        "asideIndex": 73,
+        "isService": true,
+        "isTray": true,
+        "platform": [
+          "Windows",
+          "Linux",
+          "macOS"
+        ]
+      },
+      "platforms": [
+        "Windows",
+        "Linux",
+        "macOS"
+      ],
+      "artifact": {
+        "url": "https://raw.githubusercontent.com/InFengQwQ/FlyEnv/plugin-source/strata-0.1.0.flyenv-plugin",
+        "sha256": "71895c4beda076f365e2c55cdb7fad56434895f940abd99590b6da1856e1ddc5"
+      },
+      "official": true
     }
   ]
 }
