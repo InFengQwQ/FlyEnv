@@ -64,7 +64,7 @@
       ],
       "artifact": {
         "url": "https://raw.githubusercontent.com/InFengQwQ/FlyEnv/plugin-source/strata-0.1.0.flyenv-plugin",
-        "sha256": "71895c4beda076f365e2c55cdb7fad56434895f940abd99590b6da1856e1ddc5"
+        "sha256": "ac2e4da1d3a59b78e506d9d8fd99eed6b25f58ec9c5d176ad9b7651318a85fb5"
       },
       "official": true
     }
