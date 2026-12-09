@@ -1,0 +1,28 @@
+{
+  "apiVersion": 1,
+  "id": "strata",
+  "name": "Strata",
+  "version": "0.1.16",
+  "description": {
+    "en": "Run the Strata local inference server: pick a launch config, and the plugin starts the install's serve package with the listen address and port.",
+    "zh": "运行 Strata 本地推理服务：选择启动配置，插件用安装里的 serve 包启动并传入监听地址和端口。"
+  },
+  "author": "InFengQwQ",
+  "module": {
+    "typeFlag": "strata",
+    "moduleType": "ai",
+    "label": "Strata",
+    "asideIndex": 73,
+    "isService": true,
+    "isTray": true,
+    "platform": [
+      "Windows",
+      "Linux",
+      "macOS"
+    ]
+  },
+  "entry": {
+    "render": "render/Module.ts",
+    "fork": "fork/index.ts"
+  }
+}
