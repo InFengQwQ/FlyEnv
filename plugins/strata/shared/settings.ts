@@ -1,25 +1,29 @@
 export const DEFAULT_PORT = 8080
+export const DEFAULT_HOST = '127.0.0.1'
 export const DEFAULT_HEALTH_PATH = '/v1/models'
 export const DEFAULT_READY_TIMEOUT_SECONDS = 300
 export const MIN_READY_TIMEOUT_SECONDS = 5
 // The host abandons a start request after 360 seconds; leave room for spawn and cleanup.
 export const MAX_READY_TIMEOUT_SECONDS = 300
 
+/** Options the plugin writes itself, after the launcher script and the person's own arguments. */
+export const MANAGED_FLAGS = ['--config', '--host', '--port'] as const
+
 export interface StrataSettings {
-  /** Executable that starts the server (strata-poly.exe, python.exe, ...). */
+  /** Executable that starts the server (python.exe of the install, or a launcher of your own). */
   command: string
-  /** Arguments, one per line in the editor. Supports {port}, {model}, {cwd} and {config}. */
+  /** Arguments, one per line in the editor: the launcher script first, then anything extra. */
   args: string[]
-  /** Working directory for the launcher. Empty means the launcher's directory. */
+  /** Working directory of the install; the config list is scanned here. */
   cwd: string
-  /** HTTP port of the server; substituted into {port}. */
-  port: number
-  /** Optional model file; substituted into {model}. */
-  model: string
-  /** Optional config file the launcher reads; substituted into {config}. */
+  /** Install folder the settings were discovered from (display and rescan only). */
+  install: string
+  /** Path of the strata-<model>.json run config the plugin passes as --config. */
   config: string
-  /** Extra environment variables for the launcher. */
-  env: Record<string, string>
+  /** Address the server binds; the plugin writes --host. */
+  host: string
+  /** HTTP port of the server; the plugin writes --port and probes it. */
+  port: number
   /** Health endpoint path used to decide readiness. */
   healthPath: string
   /** How long to wait for the health endpoint after spawn. */
@@ -29,12 +33,11 @@ export interface StrataSettings {
 }
 
 export type SettingsIssueCode =
-  | 'commandMissing'
-  | 'shellLauncherUnsupported'
   | 'pathNotAbsolute'
-  | 'envInvalid'
-  | 'modelMissing'
-  | 'configMissing'
+  | 'configRequired'
+  | 'configInvalid'
+  | 'managedArg'
+  | 'hostInvalid'
   | 'portInvalid'
   | 'healthPathInvalid'
   | 'readyTimeoutInvalid'
@@ -49,10 +52,10 @@ export const defaultSettings = (): StrataSettings => ({
   command: '',
   args: [],
   cwd: '',
-  port: DEFAULT_PORT,
-  model: '',
+  install: '',
   config: '',
-  env: {},
+  host: DEFAULT_HOST,
+  port: DEFAULT_PORT,
   healthPath: DEFAULT_HEALTH_PATH,
   readyTimeoutSeconds: DEFAULT_READY_TIMEOUT_SECONDS,
   label: 'Strata'
@@ -74,26 +77,96 @@ const stringList = (value: unknown): string[] => {
     .filter(Boolean)
 }
 
-const envRecord = (value: unknown): Record<string, string> => {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
-  const env: Record<string, string> = {}
-  for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof item === 'string') env[key] = item
+/** Splits `--flag value` / `--flag=value` out of an argument list; the last value wins. */
+const takeFlag = (args: string[], flag: string): { args: string[]; value?: string } => {
+  const kept: string[] = []
+  let value: string | undefined
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]
+    if (arg === flag) {
+      value = args[index + 1] ?? value
+      index += 1
+      continue
+    }
+    if (arg.startsWith(`${flag}=`)) {
+      value = arg.slice(flag.length + 1)
+      continue
+    }
+    kept.push(arg)
   }
-  return env
+  return { args: kept, value }
+}
+
+/**
+ * Settings written before 0.1.6 kept every option in `args` and everything else as
+ * placeholders (`{port}`, `{model}`, `{cwd}`, `{config}`). They are expanded with the
+ * values of that file, then the options the plugin manages move into their fields.
+ */
+const normalizeLegacyArgs = (
+  rawArgs: string[],
+  raw: Record<string, unknown>,
+  host: string,
+  port: number,
+  cwd: string,
+  config: string
+): { args: string[]; host: string; port: number; config: string } => {
+  const expanded = rawArgs.map((arg) =>
+    arg
+      .replace(/\{port\}/g, `${port}`)
+      .replace(/\{host\}/g, host)
+      .replace(/\{model\}/g, text(raw.model))
+      .replace(/\{cwd\}/g, cwd)
+      .replace(/\{config\}/g, config)
+  )
+  // The head of the command is the plugin's now: an old settings file that spelled it
+  // out keeps only its real extras.
+  const stripped: string[] = []
+  for (let index = 0; index < expanded.length; index += 1) {
+    const arg = expanded[index]
+    if (arg === 'serve/server.py' || arg === 'serve.server') continue
+    if (arg === '-m') {
+      if (expanded[index + 1] === 'serve.server') index += 1
+      continue
+    }
+    if (arg === '--engine') {
+      if (expanded[index + 1] === 'strata') index += 1
+      continue
+    }
+    stripped.push(arg)
+  }
+  const withoutPort = takeFlag(stripped, '--port')
+  const withoutHost = takeFlag(withoutPort.args, '--host')
+  const withoutConfig = takeFlag(withoutHost.args, '--config')
+  return {
+    args: withoutConfig.args,
+    host: withoutHost.value || host,
+    port: integer(withoutPort.value, port, 1, 65535),
+    config: withoutConfig.value || config
+  }
 }
 
 export const normalizeSettings = (raw: unknown): StrataSettings => {
   const source = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
   const healthPath = text(source.healthPath)
+  const cwd = text(source.cwd)
+  const host = text(source.host) || DEFAULT_HOST
+  const port = integer(source.port, DEFAULT_PORT, 1, 65535)
+  const legacy = normalizeLegacyArgs(
+    stringList(source.args),
+    source,
+    host,
+    port,
+    cwd,
+    text(source.config)
+  )
   return {
     command: text(source.command),
-    args: stringList(source.args),
-    cwd: text(source.cwd),
-    port: integer(source.port, DEFAULT_PORT, 1, 65535),
-    model: text(source.model),
-    config: text(source.config),
-    env: envRecord(source.env),
+    args: legacy.args,
+    cwd,
+    install: text(source.install),
+    config: legacy.config,
+    host: legacy.host,
+    port: legacy.port,
     healthPath: healthPath.startsWith('/') ? healthPath : DEFAULT_HEALTH_PATH,
     readyTimeoutSeconds: integer(
       source.readyTimeoutSeconds,
@@ -105,50 +178,30 @@ export const normalizeSettings = (raw: unknown): StrataSettings => {
   }
 }
 
-const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
-const SHELL_LAUNCHER = /\.(?:bat|cmd|ps1)$/i
-
-const argsUse = (settings: StrataSettings, placeholder: string): boolean =>
-  settings.args.some((arg) => arg.includes(placeholder))
+const HOST_NAME = /^[^\s/\\]+$/
 
 /**
  * Issues that normalization cannot rule out: it clamps the numeric/text fields
- * to their defaults, but it keeps environment keys and does not invent a model.
+ * to their defaults but does not invent a config. The launcher and the working
+ * directory are derived from the config path, so the config is the only path this
+ * has to insist on.
  */
 export const settingsIssues = (settings: StrataSettings): SettingsIssue[] => {
   const issues: SettingsIssue[] = []
-  if (!settings.command) issues.push({ code: 'commandMissing' })
-  // Base starts non-.exe launchers through cmd.exe without quoting the command line.
-  if (SHELL_LAUNCHER.test(settings.command)) {
-    issues.push({ code: 'shellLauncherUnsupported' })
-  }
-  for (const key of Object.keys(settings.env)) {
-    if (!ENV_KEY.test(key)) issues.push({ code: 'envInvalid', detail: key })
-  }
-  if (argsUse(settings, '{model}') && !settings.model) {
-    issues.push({ code: 'modelMissing' })
-  }
-  if (argsUse(settings, '{config}') && !settings.config) {
-    issues.push({ code: 'configMissing' })
-  }
+  if (!settings.config) issues.push({ code: 'configRequired' })
+  if (!HOST_NAME.test(settings.host)) issues.push({ code: 'hostInvalid', detail: settings.host })
   return issues
 }
 
 /**
  * Paths the launcher receives must be absolute. The platform test comes from
  * node:path in the fork, because this module is also bundled for the renderer.
- * A model or config only matters when an argument references it.
  */
 export const absolutePathIssues = (
   settings: StrataSettings,
   isAbsolute: (path: string) => boolean
 ): SettingsIssue[] => {
-  const paths = [
-    settings.command,
-    settings.cwd,
-    argsUse(settings, '{model}') ? settings.model : '',
-    argsUse(settings, '{config}') ? settings.config : ''
-  ]
+  const paths = [settings.command, settings.cwd, settings.config]
   return [...new Set(paths.filter(Boolean))]
     .filter((path) => !isAbsolute(path))
     .map((path) => ({ code: 'pathNotAbsolute', detail: path }))
@@ -167,6 +220,19 @@ const invalidInteger = (value: unknown, min: number, max: number): boolean => {
   return !Number.isInteger(parsed) || parsed < min || parsed > max
 }
 
+/** Managed flags in the draft's own arguments: the plugin has to be the only source. */
+export const managedArgIssues = (raw: unknown): SettingsIssue[] => {
+  const source = rawObject(raw)
+  const args = stringList(source.args)
+  const issues: SettingsIssue[] = []
+  for (const flag of MANAGED_FLAGS) {
+    if (args.some((arg) => arg === flag || arg.startsWith(`${flag}=`))) {
+      issues.push({ code: 'managedArg', detail: flag })
+    }
+  }
+  return issues
+}
+
 /**
  * Validates an editor draft before normalization. Normalization changes explicitly
  * invalid numbers and paths into defaults, so a stored settings object can no longer
@@ -174,9 +240,12 @@ const invalidInteger = (value: unknown, min: number, max: number): boolean => {
  */
 export const draftSettingsIssues = (raw: unknown): SettingsIssue[] => {
   const source = rawObject(raw)
-  const issues = settingsIssues(normalizeSettings(raw))
+  const issues = [...settingsIssues(normalizeSettings(raw)), ...managedArgIssues(raw)]
   if (invalidInteger(source.port, 1, 65535)) {
     issues.push({ code: 'portInvalid', detail: `${source.port}` })
+  }
+  if (hasValue(source.host) && !HOST_NAME.test(text(source.host))) {
+    issues.push({ code: 'hostInvalid', detail: text(source.host) })
   }
   if (hasValue(source.healthPath)) {
     const value = typeof source.healthPath === 'string' ? source.healthPath.trim() : ''
@@ -212,21 +281,23 @@ export const effectiveCwd = (settings: StrataSettings): string => {
   return directory.endsWith(':') ? `${directory}${command[index]}` : directory
 }
 
-export const applyPlaceholders = (arg: string, settings: StrataSettings): string =>
-  arg
-    .replace(/\{port\}/g, `${settings.port}`)
-    .replace(/\{model\}/g, settings.model)
-    .replace(/\{cwd\}/g, effectiveCwd(settings))
-    .replace(/\{config\}/g, settings.config)
-
-export const buildArgs = (settings: StrataSettings): string[] =>
-  settings.args.map((arg) => applyPlaceholders(arg, settings))
+/**
+ * The head of the command is the plugin's own: Strata starts `-m serve.server`
+ * with `--engine strata`, and the run config plus the transport are written here.
+ * The person's extra arguments come last, so they cannot replace the head.
+ */
+export const buildArgs = (settings: StrataSettings): string[] => {
+  const args = ['-m', 'serve.server', '--engine', 'strata']
+  if (settings.config) args.push('--config', settings.config)
+  args.push('--host', settings.host || DEFAULT_HOST, '--port', `${settings.port}`)
+  args.push(...settings.args)
+  return args
+}
 
 export interface InvocationPlan {
   command: string
   cwd: string
   args: string[]
-  env: Record<string, string>
 }
 
 export const invocationPlan = (settings: StrataSettings): InvocationPlan => {
@@ -235,8 +306,7 @@ export const invocationPlan = (settings: StrataSettings): InvocationPlan => {
   return {
     command: settings.command,
     cwd,
-    args,
-    env: { ...settings.env }
+    args
   }
 }
 
@@ -264,51 +334,63 @@ export const healthUrl = (settings: StrataSettings): string =>
 
 export const apiUrl = (settings: StrataSettings): string => `http://127.0.0.1:${settings.port}/v1`
 
-export const parseArgsText = (value: string): string[] =>
-  value
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-
-export const formatArgsText = (args: string[]): string => args.join('\n')
-
-export interface ParsedEnv {
-  env: Record<string, string>
-  invalid: string[]
-}
-
-export const parseEnvText = (value: string): ParsedEnv => {
-  const env: Record<string, string> = {}
-  const invalid: string[] = []
-  for (const line of value.split(/\r?\n/)) {
-    const trimmed = line.trim()
-    if (!trimmed || trimmed.startsWith('#')) continue
-    const index = trimmed.indexOf('=')
-    if (index <= 0) {
-      invalid.push(trimmed)
-      continue
-    }
-    const key = trimmed.slice(0, index).trim()
-    if (!ENV_KEY.test(key)) {
-      invalid.push(trimmed)
-      continue
-    }
-    env[key] = trimmed.slice(index + 1)
+/**
+ * Splits the extra-arguments text into argv tokens. Whitespace separates tokens;
+ * single and double quotes keep a path together, and `\"` escapes a quote inside
+ * double quotes. Nothing is executed, so shell operators stay ordinary tokens.
+ */
+export const parseArgsText = (value: string): string[] => {
+  const result: string[] = []
+  let current = ''
+  let quote = ''
+  let started = false
+  const finish = () => {
+    if (started) result.push(current)
+    current = ''
+    started = false
   }
-  return { env, invalid }
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value[index]
+    if (!quote && /\s/.test(char)) {
+      finish()
+      continue
+    }
+    started = true
+    if (quote) {
+      if (char === quote) {
+        quote = ''
+        continue
+      }
+      if (char === '\\' && quote === '"' && value[index + 1] === '"') {
+        current += '"'
+        index += 1
+        continue
+      }
+      current += char
+      continue
+    }
+    if (char === '"' || char === "'") {
+      quote = char
+      continue
+    }
+    current += char
+  }
+  finish()
+  return result
 }
 
-export const formatEnvText = (env: Record<string, string>): string =>
-  Object.entries(env)
-    .map(([key, value]) => `${key}=${value}`)
-    .join('\n')
+/** One line of extra arguments: tokens with spaces are quoted so the text round-trips. */
+export const formatArgsText = (args: string[]): string =>
+  args
+    .map((arg) => (/[\s"']/.test(arg) ? `"${arg.replace(/"/g, '\\"')}"` : arg))
+    .join(' ')
 
 /**
  * Paths that appear on the launcher command line and prove process ownership.
  * Only path-like argv tokens count, so flags, ports and engine names do not mark a
  * process, and a file the launcher never receives cannot be used as evidence.
- * `{cwd}` expands to the effective working directory. A command line without any
- * path falls back to the executable path recorded at launch.
+ * The config the plugin passes is such a path. A command line without any path
+ * falls back to the executable path recorded at launch.
  */
 export const ownershipMarkers = (settings: StrataSettings): string[] => {
   const markers = buildArgs(settings).filter(
@@ -335,11 +417,6 @@ export interface SettingsSnapshot {
   exists: boolean
 }
 
-export interface ValidationSnapshot extends SettingsSnapshot {
-  ok: boolean
-  issues: string[]
-}
-
 export interface SaveSnapshot {
   settings: StrataSettings
   issues: string[]
@@ -347,10 +424,39 @@ export interface SaveSnapshot {
   exists: boolean
 }
 
-export interface ProbeResult {
-  ok: boolean
-  models: string[]
-  error?: string
+/** One `strata-<model>.json` run config found in an install. */
+export interface StrataConfigFile {
+  /** Install folder the config belongs to. */
+  install: string
+  /** File name. */
+  file: string
+  /** Absolute path. */
+  path: string
+  /** display_name from the file, else its file name. */
+  displayName: string
+}
+
+/** An install folder the plugin can start, with its interpreter and run configs. */
+export interface StrataInstall {
+  dir: string
+  /** The interpreter that runs the serve package, empty when none was found. */
+  python: string
+  configs: StrataConfigFile[]
+}
+
+/** What a run config implies about the command that starts it. */
+export interface ResolvedConfig {
+  config: string
+  /** Install folder whose run config was chosen. */
+  install: string
+  /** Working directory of the serve package. */
+  cwd: string
+  /** Interpreter of the install, empty when none was found. */
+  command: string
+}
+
+export interface StrataDiscovery {
+  installs: StrataInstall[]
 }
 
 /**

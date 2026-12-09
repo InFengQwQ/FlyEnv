@@ -1,7 +1,7 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { connect } from 'node:net'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, basename, dirname, join } from 'node:path'
 import axios from 'axios'
 import { Base } from '@fork/module/Base'
 import { AppLog, waitTime } from '@fork/Fn'
@@ -21,12 +21,14 @@ import {
   normalizeSettings,
   ownershipMarkers,
   type LaunchState,
-  type ProbeResult,
+  type ResolvedConfig,
   type SaveSnapshot,
   type SettingsIssue,
   type SettingsSnapshot,
-  type StrataSettings,
-  type ValidationSnapshot
+  type StrataConfigFile,
+  type StrataDiscovery,
+  type StrataInstall,
+  type StrataSettings
 } from '../../shared/settings'
 import { t } from '../lang'
 
@@ -51,6 +53,170 @@ const isDirectory = (path: string): boolean => {
   } catch {
     return false
   }
+}
+
+const PYTHON_CANDIDATES = [
+  join('python', 'python.exe'),
+  join('.venv', 'Scripts', 'python.exe'),
+  join('.venv', 'bin', 'python'),
+  join('venv', 'Scripts', 'python.exe'),
+  join('venv', 'bin', 'python')
+]
+
+const readJsonFile = (path: string): Record<string, unknown> | undefined => {
+  try {
+    const value = JSON.parse(readFileSync(path, 'utf8'))
+    return value && typeof value === 'object' ? (value as Record<string, unknown>) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+const stringList = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+
+/** The folder Strata keeps the run configs of an install in: the app root, or the checkout. */
+const configDirFor = (dir: string): string =>
+  basename(dir) === 'current' && basename(dirname(dir)) === 'terminal' ? dirname(dirname(dir)) : dir
+
+/** The run config names Strata writes, from strata_control/discovery.py `_is_config`. */
+const isRunConfigName = (name: string): boolean =>
+  name.startsWith('strata-') &&
+  name.endsWith('.json') &&
+  !name.endsWith('.shared-settings.json') &&
+  name.length > 'strata-.json'.length
+
+/**
+ * The folders Strata keeps an install's run configs in: the app root, and `<root>\install`
+ * for a component store (strata_control/discovery.py `component_store_install`).
+ */
+const configDirsFor = (dir: string): string[] => {
+  const root = configDirFor(dir)
+  const store = join(root, 'install')
+  return isDirectory(store) ? [root, store] : [root]
+}
+
+/**
+ * The run configs of an install: `strata-<model>.json`, the name setup writes.
+ * Other JSON files in the same folder, such as the Control bundle's BUNDLE.json,
+ * are not run configs.
+ */
+const configFiles = (dir: string): StrataConfigFile[] => {
+  const files: StrataConfigFile[] = []
+  const seen = new Set<string>()
+  for (const folder of configDirsFor(dir)) {
+    let names: string[] = []
+    try {
+      names = readdirSync(folder)
+    } catch {
+      continue
+    }
+    for (const file of names.filter(isRunConfigName).sort()) {
+      const path = join(folder, file)
+      if (seen.has(path)) continue
+      seen.add(path)
+      const value = readJsonFile(path) ?? {}
+      files.push({
+        install: dir,
+        file,
+        path,
+        displayName: `${value.display_name ?? ''}`.trim() || file.replace(/\.json$/, '')
+      })
+    }
+  }
+  return files
+}
+
+const pythonFor = (dir: string): string => {
+  for (const candidate of PYTHON_CANDIDATES) {
+    const path = join(dir, candidate)
+    if (isFile(path)) return path
+  }
+  return ''
+}
+
+/** An install is the folder that holds the serve package Strata starts with -m. */
+const isInstall = (dir: string): boolean =>
+  isFile(join(dir, 'serve', '__init__.py')) || isFile(join(dir, 'serve', 'server.py'))
+
+/**
+ * The install a run config belongs to. Strata keeps the configs in the app root (or its
+ * `install` folder for a component store) and the serve tree in `<root>\terminal\current`;
+ * a checkout keeps both under its terminal folder. The config path is therefore enough to
+ * find the interpreter.
+ */
+const resolveConfigInstall = (config: string): Omit<ResolvedConfig, 'config'> | undefined => {
+  if (!config) return undefined
+  const folder = dirname(config)
+  const parent = basename(folder) === 'install' ? dirname(folder) : folder
+  const root = basename(parent) === 'launch' ? dirname(parent) : parent
+  for (const dir of [join(root, 'terminal', 'current'), root, folder]) {
+    if (isDirectory(dir) && isInstall(dir)) {
+      return { install: dir, cwd: dir, command: pythonFor(dir) }
+    }
+  }
+  // No serve package beside the config: keep the folder it names, so the settings
+  // page can still show where the file is and what is missing.
+  return { install: root, cwd: join(root, 'terminal', 'current'), command: '' }
+}
+
+/**
+ * The launcher and the working directory are not settings of their own: they follow
+ * from the install that holds the chosen run config, so a moved install only needs
+ * the config path updated. A config kept outside an install falls back to the first
+ * install found on this PC.
+ */
+const deriveInstall = (settings: StrataSettings): StrataSettings => {
+  if (!settings.config) return settings
+  const found = resolveConfigInstall(settings.config)
+  if (found?.command) {
+    return { ...settings, install: found.install, cwd: found.cwd, command: found.command }
+  }
+  if (found && isInstall(found.cwd)) {
+    return { ...settings, install: found.install, cwd: found.cwd }
+  }
+  const scanned = scanInstalls().installs.find((item) => item.python)
+  if (scanned) return { ...settings, install: scanned.dir, cwd: scanned.dir, command: scanned.python }
+  return found ? { ...settings, install: found.install, cwd: found.cwd } : settings
+}
+
+/**
+ * Install folders Strata itself records, plus the folder it installs into by default.
+ * Strata records the app root (the folder that holds `terminal` and `launch`); some
+ * versions record its `install` marker folder instead, so both forms are tried.
+ */
+const rememberedDirs = (): string[] => {
+  const out: string[] = []
+  const appData = process.env.APPDATA ?? ''
+  const localAppData = process.env.LOCALAPPDATA ?? ''
+  const addRoot = (root: string) => {
+    const value = root.trim()
+    if (!value) return
+    const base = basename(value) === 'install' ? dirname(value) : value
+    out.push(value, join(value, 'terminal', 'current'), join(base, 'terminal', 'current'))
+  }
+  for (const file of [
+    join(appData, 'Strata', 'settings.json'),
+    join(localAppData, 'Strata', 'settings.json')
+  ]) {
+    const value = readJsonFile(file) ?? {}
+    for (const item of stringList(value.installs)) addRoot(item)
+    addRoot(`${value.install_root ?? ''}`)
+  }
+  if (localAppData) out.push(join(localAppData, 'Strata', 'terminal', 'current'))
+  return [...new Set(out.filter(Boolean))]
+}
+
+const scanInstalls = (): StrataDiscovery => {
+  const seen = new Set<string>()
+  const installs: StrataInstall[] = []
+  for (const raw of rememberedDirs()) {
+    const dir = raw.trim()
+    if (!dir || seen.has(dir) || !isDirectory(dir) || !isInstall(dir)) continue
+    seen.add(dir)
+    installs.push({ dir, python: pythonFor(dir), configs: configFiles(dir) })
+  }
+  return { installs }
 }
 
 class Strata extends Base {
@@ -90,7 +256,7 @@ class Strata extends Base {
   }
 
   private async readSettings(): Promise<StrataSettings> {
-    return normalizeSettings(await this.readRawSettings())
+    return deriveInstall(normalizeSettings(await this.readRawSettings()))
   }
 
   private async readRawSettings(): Promise<unknown> {
@@ -141,11 +307,10 @@ class Strata extends Base {
 
   /** Draft issues first, then paths and the filesystem checks a start would hit. */
   private issuesFor(raw: unknown): string[] {
-    const settings = normalizeSettings(raw)
+    const settings = deriveInstall(normalizeSettings(raw))
     const messages = [...draftSettingsIssues(raw), ...absolutePathIssues(settings, isAbsolute)].map(
       issueText
     )
-    const used = (placeholder: string) => settings.args.some((arg) => arg.includes(placeholder))
     // A relative path already failed above; probing it here would resolve it against
     // the fork's own directory and report a second, misleading error.
     if (isAbsolute(settings.command) && !isFile(settings.command)) {
@@ -154,12 +319,12 @@ class Strata extends Base {
     if (isAbsolute(settings.cwd) && !isDirectory(settings.cwd)) {
       messages.push(`${t('cwdNotFound')} ${settings.cwd}`)
     }
-    // A file the launcher never receives cannot affect the start.
-    if (isAbsolute(settings.config) && used('{config}') && !isFile(settings.config)) {
-      messages.push(`${t('configNotFound')} ${settings.config}`)
+    if (isAbsolute(settings.cwd) && !isInstall(settings.cwd)) {
+      messages.push(`${t('serverMissing')} ${settings.cwd}`)
     }
-    if (isAbsolute(settings.model) && used('{model}') && !isFile(settings.model)) {
-      messages.push(`${t('modelNotFound')} ${settings.model}`)
+    // The plugin always passes --config, so the file always matters.
+    if (isAbsolute(settings.config) && !isFile(settings.config)) {
+      messages.push(`${t('configNotFound')} ${settings.config}`)
     }
     return messages
   }
@@ -255,7 +420,7 @@ class Strata extends Base {
       const settings = await this.readSettings()
       const state = await this.launchStateFor(settings)
       if (state && (await this.isRunning(state))) {
-        active = state.settings ?? settings
+        active = state.settings ? deriveInstall(state.settings) : settings
       }
       resolve({ settings, active, path: this.settingsPath, exists })
     })
@@ -266,7 +431,7 @@ class Strata extends Base {
       try {
         // Incomplete settings stay savable; the response reports what a start would
         // still reject instead of failing the write.
-        const settings = normalizeSettings(input)
+        const settings = deriveInstall(normalizeSettings(input))
         await mkdir(this.dataDir, { recursive: true })
         const stage = `${this.settingsPath}.${process.pid}.${++settingsWriteSeq}.tmp`
         await writeFile(stage, JSON.stringify(settings, null, 2) + '\n')
@@ -285,43 +450,54 @@ class Strata extends Base {
     })
   }
 
-  /**
-   * Validates an editor draft when one is passed, otherwise the saved settings.
-   * The saved file is read before normalization so a hand-edited out-of-range port
-   * or path is reported instead of being silently replaced by its default.
-   */
-  validateSettings(input?: unknown) {
-    return new ForkPromise<ValidationSnapshot>(async (resolve, reject) => {
-      try {
-        const exists = existsSync(this.settingsPath)
-        const raw = input === undefined ? await this.readRawSettings() : input
-        const issues = this.issuesFor(raw)
-        resolve({
-          ok: issues.length === 0,
-          issues,
-          settings: normalizeSettings(raw),
-          path: this.settingsPath,
-          exists
-        })
-      } catch (error) {
-        reject(error)
-      }
+  /** Install folders found on this PC, each with its interpreter and run configs. */
+  discover() {
+    return new ForkPromise<StrataDiscovery>(async (resolve) => {
+      resolve(scanInstalls())
     })
   }
 
-  probe(input?: unknown) {
-    return new ForkPromise<ProbeResult>(async (resolve) => {
-      const settings = input === undefined ? await this.readSettings() : normalizeSettings(input)
-      try {
-        const models = await this.fetchModels(settings)
-        resolve({ ok: true, models })
-      } catch (error) {
-        resolve({
-          ok: false,
-          models: [],
-          error: error instanceof Error ? error.message : `${error}`
-        })
+  /** What a run config implies about the command: install, working directory, interpreter. */
+  resolveConfig(path: unknown) {
+    return new ForkPromise<ResolvedConfig>(async (resolve) => {
+      const config = `${path ?? ''}`.trim()
+      const derived = deriveInstall(normalizeSettings({ config }))
+      resolve({
+        config,
+        install: derived.install,
+        cwd: derived.cwd,
+        command: derived.command
+      })
+    })
+  }
+
+  /**
+   * What a start would hit beyond the settings themselves: the interpreter and the
+   * serve package the command needs, the run config it names, and the port.
+   */
+  check(input?: unknown) {
+    return new ForkPromise<{ ok: boolean; issues: string[] }>(async (resolve) => {
+      const settings = deriveInstall(
+        input === undefined ? await this.readSettings() : normalizeSettings(input)
+      )
+      const issues: string[] = []
+      if (settings.command && !isFile(settings.command)) {
+        issues.push(`${t('commandNotFound')} ${settings.command}`)
       }
+      const cwd = effectiveCwd(settings)
+      if (!isInstall(cwd)) issues.push(`${t('serverMissing')} ${cwd}`)
+      if (!isFile(settings.config)) {
+        issues.push(`${t('configNotFound')} ${settings.config}`)
+      } else if (!readJsonFile(settings.config)) {
+        issues.push(`${t('configInvalid')} ${settings.config}`)
+      }
+      // A running instance owns the port; only a foreign listener is an issue.
+      const state = this.readLaunchState()
+      const running = state ? await this.isRunning(state) : false
+      if (!running && (await this.portInUse(settings.port))) {
+        issues.push(`${t('portInUse')} ${settings.port}`)
+      }
+      resolve({ ok: issues.length === 0, issues })
     })
   }
 
@@ -336,7 +512,7 @@ class Strata extends Base {
         const run = state ? await this.isRunning(state) : false
         // While the instance runs, the snapshot describes it; settings.json may
         // already hold the configuration of the next launch.
-        const shown = run && state?.settings ? state.settings : settings
+        const shown = run && state?.settings ? deriveInstall(state.settings) : settings
         // No launcher means no instance to show.
         if (!shown.command) {
           resolve([])
@@ -409,7 +585,7 @@ class Strata extends Base {
         // and the settings page can save while that request is queued. Validation
         // sees the file as written, not the values normalization already repaired.
         const raw = await this.readRawSettings()
-        const settings = normalizeSettings(raw)
+        const settings = deriveInstall(normalizeSettings(raw))
         const issues = this.issuesFor(raw)
         if (issues.length) throw new Error(issues.join('\n'))
         if (await this.portInUse(settings.port)) {
@@ -428,7 +604,6 @@ class Strata extends Base {
           baseDir: this.logDir,
           bin: plan.command,
           execArgs: plan.args,
-          execEnv: plan.env,
           cwd: plan.cwd || undefined,
           outFile: this.stdoutPath,
           errFile: this.stderrPath,

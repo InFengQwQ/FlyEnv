@@ -1,82 +1,61 @@
 # Strata plugin
 
-Runs a Strata-family inference server as a FlyEnv service and in the tray. The plugin
-ships no runtime and no model; point it at an existing launcher.
+Runs Strata's OpenAI-compatible inference server as a FlyEnv service and in the tray. The
+plugin ships no runtime and no model; it starts the Strata install that is already on this
+PC.
 
-It manages:
+## What the plugin builds
 
-- the launcher executable (`command`)
-- one argument per line (`args`), with `{port}`, `{model}`, `{cwd}` and `{config}` substituted before launch
-- the working directory (`cwd`) and extra environment variables (`env`)
-- the HTTP port and the health path used to decide readiness
-- the process tree, a launch snapshot, and the stdout/stderr logs
+```
+<install>\terminal\current\python\python.exe -m serve.server --engine strata
+  --config <run config> --host <address> --port <port> <extra arguments>
+```
+
+The working directory is the install folder (`terminal\current`). The head of the command
+is written by the plugin; only the extra arguments come from the settings page.
 
 ## Settings
 
 Settings are stored in `<FlyEnv data>/server/strata/settings.json` and edited on the
-**Server settings** tab. A missing file is not an error: the form shows the defaults, or the
-live launch snapshot when an instance is still running, and saving creates the file.
+**Settings** tab.
 
 | Field | Meaning |
 | --- | --- |
-| Launcher | Absolute path to the executable that starts the server; `.cmd`, `.bat` and `.ps1` are rejected |
-| Arguments | One argument per line; `{port}`, `{model}`, `{cwd}` and `{config}` are substituted |
-| Working directory | Absolute directory the launcher runs in; empty means the launcher's directory |
-| Port | HTTP port, 1-65535; readiness is probed on `127.0.0.1:<port>` |
-| Model file | Optional absolute path, available as `{model}`; required if an argument uses it |
-| Config file | Optional absolute launcher config, available as `{config}` |
-| Environment variables | One `KEY=VALUE` per line; `#` lines are ignored |
-| Health path | Default `/v1/models`, must start with `/`; any 2xx response means ready |
-| Ready timeout | Default 300 seconds, allowed range 5-300 |
-| Instance label | Name shown in the service list |
+| Listen address | Passed as `--host`; default `127.0.0.1`. Any address other than loopback needs `--api-key` |
+| Port | Passed as `--port`, 1-65535; readiness is probed on `127.0.0.1:<port>` |
+| Run config | The `strata-<model>.json` passed as `--config`. Strata's setup writes one per prepared model into the install folder; the plugin lists those, and Browse takes any other path. The last path is remembered |
+| Extra arguments | Appended after the plugin's options |
 
-## PolyStrata example
+The health path stays in `settings.json` (default `/v1/models`, must start with `/`; any 2xx
+response means ready); it has no field on the page.
 
-For a PolyStrata checkout whose `terminal/` directory contains `serve/server.py` and a
-generated `strata-<model>.json`:
+The interpreter and the working directory are not settings: they follow from the install
+that holds the chosen run config (`<root>\strata-*.json` implies `<root>\terminal\current`).
+Changing the config path is enough to move the service.
 
-| Field | Value |
-| --- | --- |
-| Launcher | `<PolyStrata>/terminal/.venv/Scripts/python.exe` (Windows) or `<PolyStrata>/terminal/.venv/bin/python` |
-| Working directory | `<PolyStrata>/terminal` |
-| Port | `8080` |
-| Config file | `<PolyStrata>/terminal/strata-<model>.json` |
-| Environment variables | `APPDATA=<PolyStrata>/appdata` and `LOCALAPPDATA=<PolyStrata>/localappdata` |
-
-Arguments, one per line:
-
-```
-serve/server.py
---engine
-strata
---config
-<PolyStrata>/terminal/strata-<model>.json
---port
-{port}
-```
-
-The health path stays at `/v1/models`. Reference the config through `{config}` so the
-command line and the Config file field cannot drift apart.
+The run configs stay on disk: setup rewrites `strata-<model>.json` in place and keeps the
+previous file as `strata-<model>.json.bak`. Only names setup writes (`strata-*.json`) are
+listed; other JSON files in the install folder, such as the Control bundle's `BUNDLE.json`,
+are not run configs.
 
 ## Lifecycle
 
-- **Start** validates the settings and checks that the launcher, working directory, config
-  and model paths exist, then checks that the port is free. It truncates the logs, spawns
-  the launcher, and polls the health path until it answers 2xx or the ready timeout expires.
-  After readiness it writes `launch.json` with the exact command, arguments, cwd, port and
-  ownership markers that were used. A process that exits during startup is reported with
-  the tail of its stderr or stdout, and a failed start is stopped and cleaned up.
+- **Start** validates the settings and checks that the interpreter, the `serve` package,
+  the run config and the port are usable, truncates the logs, spawns the server and polls
+  the health path until it answers 2xx or the ready timeout expires. After readiness it
+  writes `launch.json` with the exact command, arguments, cwd, port and ownership markers.
+  A process that exits during startup is reported with the tail of its stderr or stdout,
+  and a failed start is stopped and cleaned up.
 - **Stop** uses the launch snapshot, not the current settings file: the recorded command,
-  working directory, PID and markers locate the process tree. The stop result from the host
-  is trusted as-is; `launch.json` is dropped once the host confirmed a kill, and a stop that
-  matched nothing keeps it, together with the PID file, for a retry.
-- **Status** also comes from the snapshot, so saving a different command or port while the
-  service runs does not make the service page pretend the new configuration is active. When
-  a start never reached readiness, the PID file left behind still identifies the tree. The
-  Settings tab shows when a restart is required.
+  working directory, PID and markers locate the process tree. `launch.json` is dropped once
+  the host confirmed a kill; a stop that matched nothing keeps it, together with the PID
+  file, for a retry.
+- **Status** also comes from the snapshot, so saving a different config or port while the
+  service runs does not make the service page pretend the new configuration is active.
+  When a start never reached readiness, the PID file left behind still identifies the tree.
+  The Settings tab shows when a restart is required.
 - **Logs** are `<FlyEnv data>/server/strata/logs/strata-out.log` and `strata-error.log`, and
-  both are truncated on every start. Any log the launcher writes itself is not managed by
-  the plugin.
+  both are truncated on every start.
 
 ## Verification
 
@@ -86,10 +65,8 @@ node --import tsx --test plugins/strata/tests/settings.test.ts
 ```
 
 `plugin:test` builds the package and checks the manifest and fork contract. To exercise the
-service lifecycle against a real launcher, start the dev app:
+service lifecycle against a real install, start the dev app:
 
 ```bash
 yarn plugin:dev strata
 ```
-
-It requires the repository's normal dependency setup.
